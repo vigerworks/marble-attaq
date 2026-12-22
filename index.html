@@ -5,7 +5,12 @@
 <title>Marble Attaq</title>
 <meta name="claude:search" content="Marble Attaq ist ein 3D-Sortierspiel mit Glasmurmeln auf einem gestuften Holzturm. Man dreht die Ringe, bis drei gleiche Farben in einer Linie liegen und abrollen. 100 Level mit geprüfter Lösung, Joker, Tipps und einem Galtonbrett als Bonusrunde. Auch: Murmelspiel, Farben sortieren, Puzzle, marble sort.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap">
+<meta name="theme-color" content="#4b2a1a">
+<meta name="apple-mobile-web-app-title" content="Marble Attaq">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -27,5 +32,9 @@
 <div id="veil" hidden><section id="card" role="dialog" aria-modal="true" tabindex="-1"></section></div>
 <div id="load"><div>Marble Attaq<br><small>Murmeln werden poliert …</small></div></div>
 <script type="module" src="game.js"></script>
+<script>
+// Offline-Speicher; ohne ihn läuft das Spiel trotzdem
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
 </body>
 </html>

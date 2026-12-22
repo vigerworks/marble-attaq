@@ -10,6 +10,10 @@ Kein Build nötig. Ein einfacher Webserver genügt, weil der Browser Module nich
 
 Danach http://localhost:8000 öffnen.
 
+## Als App installieren
+
+Das Spiel ist eine installierbare Web-App. In GitHub unter Settings → Pages den Branch `main` und den Ordner `/ (root)` wählen, dann die Adresse am Handy öffnen und zum Startbildschirm hinzufügen. Nach dem ersten Start läuft es auch offline.
+
 ## Dateien
 
 | Datei | Inhalt |
@@ -20,6 +24,8 @@ Danach http://localhost:8000 öffnen.
 | `scene.js` | 3D-Modelle, Holz, Glas |
 | `sound.js` | Klänge, live erzeugt |
 | `three.module.min.js` | three.js r186 (MIT), auf die genutzten Teile gekürzt |
+| `manifest.webmanifest`, `sw.js`, `icons/` | App-Beschreibung, Offline-Speicher, Symbole |
+| `fonts/` | Lilita One und Nunito (Open Font License) |
 | `tools/gen.mjs` | Levelgenerator: `npm run levels`, dauert rund 10 Minuten |
 
 Ab Level 101 kommen gespiegelte und umgefärbte Fassungen der schweren Level. Der Spielstand liegt im Browser des jeweiligen Geräts.
