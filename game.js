@@ -1,6 +1,7 @@
 import { T, makeKit, STEP, WIDE, RIN, BALL, WORLDS } from './scene.js';
-import { act, landing, settle, spin, solve, solved, ICE, WILD } from './core.js';
+import { act, below, landing, settle, spin, solve, solved, ICE, WILD } from './core.js';
 import { LEVELS } from './levels.js';
+import { B, entry, make, step, done } from './galton.js';
 import * as snd from './sound.js';
 
 const $ = i => document.getElementById(i), TAU = Math.PI * 2;
@@ -12,7 +13,7 @@ const save = { lvl: 1, best: 0, stars: {}, pts: 0, won: 0, tip: 5, mag: 2, ray: 
 try { Object.assign(save, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { }
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { } };
 snd.sound.on = save.snd;
-const JOKER = 400; // Punkte je Joker
+const JOKER = 500; // Punkte je Joker
 const PRIZE = [['tip', 'Tipp'], ['mag', 'Magnet'], ['tip', 'Tipp'], ['ray', 'Röntgen']];
 
 /* ---------- Bühne ---------- */
@@ -30,8 +31,6 @@ scene.add(sun, sun.target, hemi);
 const floor = new T.Mesh(new T.PlaneGeometry(80, 80), new T.ShadowMaterial({ opacity: .28 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -.66; floor.receiveShadow = true; scene.add(floor);
 
-const B = { n: 7, dx: 1.3, rows: 8, dy: 1.02, pin: .12, r: .3, deep: 4.4, y0: -30, val: [50, 15, 5, 2, 5, 15, 50], pins: [] };
-for (let r = 0; r < B.rows; r++) { const o = r % 2; for (let i = 0; i <= B.n - o; i++) { const x = (i - (B.n - o) / 2) * B.dx; if (Math.abs(x) < 3.5) B.pins.push([x, (B.rows - r) * B.dy - .35, r]); } }
 let boardG = null;
 
 /* ---------- Tweens und Bild ---------- */
@@ -128,15 +127,16 @@ async function start(n) {
 
 const NEWS = {
   1: ['Dreh die Ringe', 'Liegen drei gleiche Farben in einer Linie von innen nach außen, rollen sie in die Rinne. Räum den ganzen Turm leer.'],
-  2: ['Murmeln anheben', 'Ist unter einer Murmel Platz, rollt sie hinab. Wieder hoch geht so: Tippe eine Murmel im äußeren Ring an und dann die Linie, auf die sie soll. Das zählt als ein Zug und geht immer.'],
+  2: ['Nachrollen', 'Beim Drehen hält jeder Ring seine Murmeln fest. Erst wenn ein Dreier abrollt, rutschen die Murmeln dieser Linie nach. Wer die Reihenfolge klug wählt, kommt nur mit Drehen aus.'],
+  8: ['Zwei Notgriffe', 'Du kommst nicht weiter? Tippe eine Murmel mit Lücke darunter an, dann rollt sie hinab (1 Zug). Aus dem äußeren Ring kannst du Murmeln antippen und auf eine andere Linie heben (2 Züge). So bleibst du nie stecken.'],
   11: ['Rostiger Ring', 'Der rostbraune Ring klemmt. Er schafft pro Zug nur ein Feld.'],
-  21: ['Eismurmel', 'Eingefrorene Murmeln bleiben liegen, auch wenn unter ihnen Platz ist. Eine gleiche Farbe direkt daneben in der Linie taut sie auf.'],
+  21: ['Eismurmel', 'Eingefrorene Murmeln rollen nicht nach. Eine gleiche Farbe direkt daneben in der Linie taut sie auf.'],
   31: ['Regenbogenmurmel', 'Sie passt zu jeder Farbe. Bleibt dadurch von einer Farbe etwas übrig, wird diese Murmel selbst zum Regenbogen.'],
   41: ['Verdeckte Murmeln', 'Graue Murmeln zeigen ihre Farbe erst, wenn sie rollen oder neben ihrer eigenen Farbe in der Linie liegen. Der Röntgenblick deckt alle sofort auf.'],
   51: ['Zahnräder', 'Die beiden Messingringe greifen ineinander: Drehst du einen, dreht der andere gegenläufig mit.']
 };
 function intro(n) {
-  if (!NEWS[n] || save.seen[n]) return; save.seen[n] = 1; keep();
+  const k = n === 2 || n === 8 ? 'neu' + n : n; if (!NEWS[n] || save.seen[k]) return; save.seen[k] = 1; keep();
   card(`<h2>${NEWS[n][0]}</h2><p>${NEWS[n][1]}</p><div class="row"><button class="go" data-a="close">Los geht’s</button></div>`);
 }
 
@@ -225,9 +225,10 @@ function hint() {
   busy = true; const my = run; toast('Ich schaue …', 900);
   setTimeout(() => {
     if (my !== run) return; busy = false; let path = game.path;
-    if (!path || !path.length) path = solve(game.c, game.lv, 70, 40) || solve(game.c, game.lv, 260, 40);
+    if (!path || !path.length) path = solve(game.c, game.lv, 100, 24, false) || solve(game.c, game.lv, 70, 40) || solve(game.c, game.lv, 260, 40);
     if (!path) return toast('Hier fällt mir nichts ein. Geh einen Zug zurück und frag noch mal.', 4000);
     game.path = path; save.tip--; keep(); hud(); const [r, k, to] = path[0];
+    if (r === -2) { const q = below(game.c, game.S, k), m = game.id[k]; preview = { m, a: m.position.clone(), b: cellPos(q), t: 0 }; mark([q]); return toast('Tippe diese Murmel an, dann rollt sie nach unten.', 6000); }
     if (r < 0) {
       const cell = landing(game.c, game.R, game.S, to, k), m = game.id[k]; preview = { m, a: m.position.clone(), b: cellPos(cell), t: 0 }; mark([cell]);
       return toast('Heb diese Murmel aus dem äußeren Ring auf die markierte Stelle.', 6000);
@@ -250,7 +251,16 @@ function arm(lift) {
   if (busy || game.over) return; stopPreview();
   if (!lift && save.mag < 1) return toast('Kein Magnet mehr. Neue gibt es am Galtonbrett.');
   magnet = { m: null, lift }; $(lift ? 'bLift' : 'bMag').classList.add('on'); if (lift) glow(0, .35);
-  toast(lift ? 'Tippe eine Murmel im äußeren Ring an.' : 'Tippe irgendeine Murmel an. Der Magnet kostet keinen Zug.', 6000);
+  toast(lift ? 'Tippe eine Murmel im äußeren Ring an. Heben kostet 2 Züge.' : 'Tippe irgendeine Murmel an. Der Magnet kostet keinen Zug.', 6000);
+}
+async function rollDown(i) { // Murmel mit Lücke darunter antippen
+  const S = game.S, m = game.id[i], to = m.userData.ice ? i : below(game.c, S, i), my = run;
+  if (to === i) return toast(m.userData.ice ? 'Die Murmel ist festgefroren.' : 'Hier ist kein Platz zum Rollen. Zum Drehen den Ring ziehen.', 3000);
+  busy = true; game.hist.push(snap()); game.moves++; const p0 = game.path && game.path[0]; game.path = p0 && p0[0] === -2 && p0[1] === i ? game.path.slice(1) : null;
+  game.c = game.c.slice(); game.c[to] = game.c[i]; game.c[i] = 0; game.id[to] = m; game.id[i] = null; if (m.userData.hidden) show(m); hud();
+  const n = Math.floor(i / S) - Math.floor(to / S), p = m.position.clone(), q = cellPos(to);
+  await tw(130 + 110 * n, k => { const x = m.position.x, z = m.position.z; m.position.lerpVectors(p, q, k); m.position.y += Math.abs(Math.sin(k * Math.PI * n)) * .16; roll(m, m.position.x - x, m.position.z - z); }, t => t * t);
+  if (my !== run) return; snd.clack(); const log = []; settle(game.c, game.R, S, log); await play(log, my);
 }
 function endMagnet() {
   $('bMag').classList.remove('on'); $('bLift').classList.remove('on'); if (!magnet) return; const { m, i } = magnet; magnet = null; mark(null); glow(-1); $('toast').classList.remove('show');
@@ -270,7 +280,7 @@ async function magnetTap(cell, slot) {
   if (to === i) return endMagnet(); if (to < 0) { snd.nope(); return toast('Diese Linie ist voll. Nimm eine mit weißem Kreis.', 2500); }
   magnet = null; mark(null); $('toast').classList.remove('show'); $('bMag').classList.remove('on'); $('bLift').classList.remove('on'); busy = true;
   game.hist.push(snap()); const p0 = game.path && game.path[0];
-  if (lift) { game.moves++; game.path = p0 && p0[0] < 0 && p0[1] === i && p0[2] === slot ? game.path.slice(1) : null; } else { save.mag--; keep(); game.path = null; }
+  if (lift) { game.moves += 2; game.path = p0 && p0[0] < 0 && p0[1] === i && p0[2] === slot ? game.path.slice(1) : null; } else { save.mag--; keep(); game.path = null; }
   game.c = game.c.slice(); game.c[to] = game.c[i] & 15; game.c[i] = 0; game.id[to] = m; game.id[i] = null;
   if (m.userData.ice) { m.remove(m.userData.ice); m.userData.ice = null; } hud();
   const p = m.position.clone(), q = cellPos(to); await tw(420, k => { m.position.lerpVectors(p, q, k); m.position.y += Math.sin(k * Math.PI) * 1.2; });
@@ -292,32 +302,19 @@ async function win(my) {
   await tw(1100, k => ms.forEach((m, i) => { const a = pos[i] + k * k * 5, x = m.position.x, z = m.position.z; m.position.set(Math.sin(a) * g0, .02 + Math.max(0, k - .55) * 4 * Math.abs(Math.sin(k * 9 + i)), Math.cos(a) * g0); roll(m, m.position.x - x, m.position.z - z); }), t => t);
   if (my !== run) return;
   boardG = kit.board(B); boardG.position.y = B.y0; scene.add(boardG); snd.pop(4);
-  const top = B.y0 + B.rows * B.dy + 2.1, from = ms.map(m => m.position.clone());
-  await tw(1500, k => { view.mix = k; camera(); ms.forEach((m, i) => { const q = Math.min(1, k * 1.15); m.position.set(from[i].x * (1 - q) + q * ((i % 3 - 1) * .5), from[i].y * (1 - q) + q * (top + .7 * i), from[i].z * (1 - q)); m.scale.setScalar(.62 + (B.r / BALL - .62) * q); }); });
+  const from = ms.map(m => m.position.clone());
+  await tw(1500, k => { view.mix = k; camera(); ms.forEach((m, i) => { const q = Math.min(1, k * 1.15); m.position.set(from[i].x * (1 - q) + q * entry(i).x, from[i].y * (1 - q) + q * (B.y0 + entry(i).y), from[i].z * (1 - q)); m.scale.setScalar(.62 + (B.r / BALL - .62) * q); }); });
   if (my !== run) return;
   $('score').hidden = false; $('pts').textContent = '0'; $('mult').textContent = st > 1 ? `× ${st} Sterne` : '1 Stern';
-  galton = { b: ms.map((m, i) => ({ m, x: (i % 3 - 1) * .5 + Math.random() * .1, y: top - B.y0 + .7 * i, vx: 0, vy: 0, bin: -1 })), fill: Array(B.n).fill(0), sum: 0, st, my, acc: 0, fast: 1.25, end: 0 };
+  const b = make(ms.length); b.forEach((q, i) => q.m = ms[i]);
+  galton = { b, sum: 0, st, my, acc: 0, fast: 1.2, end: 0 };
 }
 function stepGalton(ms) {
-  const G = galton, h = 1 / 240, W = B.n * B.dx / 2; G.acc += Math.min(ms, 50) * G.fast / 1000;
-  while (G.acc > h) {
-    G.acc -= h;
-    for (const b of G.b) {
-      b.t = Math.hypot(b.vx, b.vy) < .5 ? (b.t || 0) + h : 0; if (b.t > .4) { b.vx += (Math.random() - .5) * 4; b.vy += 2; b.t = 0; } // festgeklemmt: anstupsen
-      if (b.bin >= 0) continue; const x0 = b.x, y0 = b.y; b.vx *= 1 - 4 * h; b.vy -= 17 * h; b.vy = Math.max(b.vy, -9); b.x += b.vx * h; b.y += b.vy * h;
-      const H = B.rows * B.dy;
-      if (b.y > H + .55) { const lim = Math.max(.24, Math.min(.62, (b.y - H) * .55)); if (Math.abs(b.x) > lim) { b.x = Math.sign(b.x) * lim; b.vx *= -.3; } }
-      for (const p of B.pins) { const dx = b.x - p[0], dy = b.y - p[1], q = dx * dx + dy * dy, m = B.r + B.pin; if (q < m * m) { const d = Math.sqrt(q) || .01, nx = dx / d, ny = dy / d, v = b.vx * nx + b.vy * ny; b.x = p[0] + nx * m; b.y = p[1] + ny * m; if (v < 0) { b.vx -= 1.1 * v * nx; b.vy -= 1.1 * v * ny; b.vx += (Math.random() - .5) * .8; if (v < -1) snd.pin(p[2]); } } }
-      if (Math.abs(b.x) > W - B.r) { b.x = Math.sign(b.x) * (W - B.r); b.vx *= -.5; }
-      if (b.y < -.1) {
-        const i = Math.max(0, Math.min(B.n - 1, Math.floor((b.x + W) / B.dx))), k = G.fill[i]++; b.bin = i;
-        const m = b.m, p = new T.Vector3(b.x, b.y, 0), q = new T.Vector3(-W + (i + .5) * B.dx + (k % 2 ? .29 : -.29), -B.deep + B.r + Math.floor(k / 2) * .56 + (k % 2 ? .06 : 0), (k % 3) * .04);
-        tw(120 + 330 * Math.sqrt(Math.max(.05, (p.y - q.y) / B.deep)) / G.fast, t => m.position.set(p.x + (q.x - p.x) * t, B.y0 + p.y + (q.y - p.y) * t, q.z * t), t => t * t).then(() => { if (galton !== G) return; snd.bin(B.val[i]); G.sum += B.val[i]; $('pts').textContent = G.sum * G.st; });
-      }
-      else { b.m.userData.m.rotation.z -= (b.x - x0) / B.r; b.m.userData.m.rotation.x += (y0 - b.y) * .6; b.m.position.set(b.x, B.y0 + b.y, 0); }
-    }
-    if (G.b.every(b => b.bin >= 0)) { G.end += h; if (G.end > 1.1) { galton = null; finish(G); return; } }
-  }
+  const G = galton, h = 1 / 240; G.acc += Math.min(ms, 50) * G.fast / 1000;
+  const on = { pin: snd.pin, bin: i => { snd.bin(B.val[i]); G.sum += B.val[i]; $('pts').textContent = G.sum * G.st; } };
+  while (G.acc > h) { G.acc -= h; step(G.b, h, on); if (done(G.b)) G.end += h; }
+  for (const b of G.b) { const p = b.m.position, u = b.m.userData.m; u.rotation.z -= (b.x - p.x) / B.r; u.rotation.x += (p.y - B.y0 - b.y) * .6; p.set(b.x, B.y0 + b.y, 0); }
+  if (G.end > .7) { galton = null; finish(G); }
 }
 const STAR = '<svg viewBox="0 0 24 24" class="CLS"><path d="m12 3 2.800 5.800 6.200.9-4.500 4.400 1.100 6.200L12 17.400l-5.600 2.900 1.100-6.200L3 9.700l6.200-.9Z"/></svg>'.replace(/(\.\d)00/g, '$1');
 function finish(G) {
@@ -350,7 +347,7 @@ function levels() {
 }
 function settings() {
   const o = (k, t) => `<button class="opt" data-a="opt" data-k="${k}" aria-pressed="${save[k]}"><span>${t}</span><span>${save[k] ? 'An' : 'Aus'}</span></button>`;
-  card(`<h2>Marble Attaq</h2><p>Drei gleiche Farben in einer Linie von innen nach außen rollen ab. Murmeln im äußeren Ring kannst du antippen und auf eine andere Linie heben, das kostet einen Zug. Der Magnet hebt jede Murmel, ohne dass es als Zug zählt. Am Laptop gehen auch die Pfeiltasten, Z für Zurück, H für Heben und T für Tipp.</p>${o('snd', 'Töne')}${o('sym', 'Symbole auf den Murmeln')}<div class="row"><button class="go" data-a="close">Fertig</button></div>`);
+  card(`<h2>Marble Attaq</h2><p>Drei gleiche Farben in einer Linie von innen nach außen rollen ab. Eine Murmel mit Lücke darunter rollt beim Antippen hinab (1 Zug). Aus dem äußeren Ring hebst du Murmeln auf eine andere Linie (2 Züge). Der Magnet hebt jede Murmel und zählt nicht als Zug. Am Laptop gehen auch die Pfeiltasten, Z für Zurück, H für Heben und T für Tipp.</p>${o('snd', 'Töne')}${o('sym', 'Symbole auf den Murmeln')}<div class="row"><button class="go" data-a="close">Fertig</button></div>`);
 }
 $('veil').addEventListener('click', e => {
   if (e.target === $('veil') && !sticky) return shut(); const b = e.target.closest('[data-a]'); if (!b) return; snd.wake(); snd.tick(); const a = b.dataset.a;
@@ -385,7 +382,7 @@ cv.addEventListener('pointermove', e => {
 function drop(e) { if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null; glow(-1); const v = d.v || 0, S = game.S;
   if (e.type === 'pointerup' && d.far < .3 && performance.now() - d.t < 450) { // Tippen statt Ziehen
     turnView(d.r, 0); const s = ((Math.round(d.a0 / TAU * S) % S) + S) % S, near = Math.abs(d.a0 - Math.round(d.a0 / TAU * S) * TAU / S) * rad(d.r) < .75;
-    if (near && game.id[d.r * S + s]) { if (d.r === 0) magnet = { m: null, lift: true }; else return toast('Zum Drehen den Ring ziehen. Anheben geht nur im äußeren Ring.', 3000); magnetTap(s, s).then(() => { if (magnet && !magnet.m) endMagnet(); }); }
+    if (near && game.id[d.r * S + s]) { if (d.r === 0) magnet = { m: null, lift: true }; else return rollDown(d.r * S + s); magnetTap(s, s).then(() => { if (magnet && !magnet.m) endMagnet(); }); }
     return;
   }
   commit(d.r, e.type === 'pointercancel' ? 0 : Math.round(v / (TAU / game.S)), v); }
@@ -403,4 +400,4 @@ addEventListener('keydown', e => {
 /* ---------- Los ---------- */
 resize(); start(save.lvl); $('load').classList.add('off'); requestAnimationFrame(frame);
 // Prüfhilfe: Uhr von Hand weiterstellen
-window.marbleattaq = { get game() { return game; }, get busy() { return busy; }, get galton() { return galton; }, save, start, commit, hint, stop: stopPreview, undo, arm, magnetTap, advance: ms => { manual = true; for (; ms > 0; ms -= 16) advance(16); }, draw() { gl.render(scene, cam); return cv.toDataURL('image/jpeg', .85); }, auto() { manual = false; } };
+window.marbleattaq = { get game() { return game; }, get busy() { return busy; }, get galton() { return galton; }, save, start, commit, hint, stop: stopPreview, undo, arm, magnetTap, rollDown, advance: ms => { manual = true; for (; ms > 0; ms -= 16) advance(16); }, draw() { gl.render(scene, cam); return cv.toDataURL('image/jpeg', .85); }, auto() { manual = false; } };

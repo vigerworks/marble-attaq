@@ -2,8 +2,8 @@
 // Zustand: Array mit R*S Zellen, Index ring*S+feld. Ring 0 = unten/außen.
 // Zelle: 0 leer, 1..8 Farbe, 9 Regenbogen, +16 = eingefroren.
 // Zug: [ring, felder] = drehen, [-1, von, nach] = Murmel aus Ring 0 der Linie
-// "von" anheben und oben auf Linie "nach" setzen. Durch das Anheben gibt es
-// keine Sackgassen.
+// "von" anheben und oben auf Linie "nach" setzen, [-2, zelle] = Murmel hinab-
+// rollen lassen. Drehen allein lässt nichts fallen.
 export const ICE = 16, WILD = 9;
 export const col = v => v & 15;
 
@@ -25,12 +25,13 @@ function triple(c, R, S, s) {
   return null;
 }
 
-// Schwerkraft, Auftauen, Dreier abräumen, bis Ruhe ist.
+// Dreier abräumen, Linie nachrollen lassen, auftauen, bis Ruhe ist.
 // log sammelt Phasen: {falls:[[von,nach]], thaws:[zelle], pops:[[z,z,z]], wilds:[zelle]}
 export function settle(c, R, S, log) {
+  let roll = []; // Linien, in denen gerade abgeräumt wurde: nur dort rollt es nach
   for (;;) {
     const falls = log ? [] : null;
-    for (let s = 0; s < S; s++) {
+    for (const s of roll) {
       let free = 0;
       for (let r = 0; r < R; r++) {
         const v = c[r * S + s];
@@ -43,6 +44,7 @@ export function settle(c, R, S, log) {
         free++;
       }
     }
+    roll = [];
     const thaws = [], pops = [], wilds = [];
     for (let i = 0; i < c.length; i++) {
       if (c[i] & ICE && ((i >= S && match(c[i], c[i - S])) || (i + S < c.length && match(c[i], c[i + S])))) thaws.push(i);
@@ -53,7 +55,7 @@ export function settle(c, R, S, log) {
       if (!t) continue;
       let f = 0, w = 0;
       for (const i of t) { if (c[i] === WILD) w++; else f = c[i]; c[i] = 0; }
-      pops.push(t);
+      pops.push(t); roll.push(s);
       if (w && f) { // Regenbogen "falsch" benutzt: Übrige dieser Farbe werden selbst zum Regenbogen
         let n = 0; for (const v of c) if (col(v) === f) n++;
         for (let i = c.length - 1, k = n % 3; k > 0 && i >= 0; i--) if (col(c[i]) === f) { c[i] = WILD | (c[i] & ICE); wilds.push(i); k--; }
@@ -90,13 +92,21 @@ export function lift(cells, lv, from, t, log) {
   c[from] = 0; c[to] = v & 15;
   return settle(c, lv.R, lv.S, log);
 }
-export const act = (c, lv, m, log) => m[0] < 0 ? lift(c, lv, m[1], m[2], log) : turn(c, lv, m[0], m[1], log);
+export const act = (c, lv, m, log) => m[0] === -2 ? nudge(c, lv, m[1], log) : m[0] < 0 ? lift(c, lv, m[1], m[2], log) : turn(c, lv, m[0], m[1], log);
+
+// Murmel mit Lücke darunter die Linie hinabrollen lassen
+export function below(c, S, i) { let to = i; while (to >= S && !c[to - S]) to -= S; return to; }
+export function nudge(cells, lv, i, log) {
+  const c = cells.slice(), to = below(c, lv.S, i); c[to] = c[i]; if (to !== i) c[i] = 0;
+  return settle(c, lv.R, lv.S, log);
+}
 
 function lifts(c, lv) {
   const { R, S } = lv, m = [];
   for (let s = 0; s < S; s++) if (c[s] && !(c[s] & ICE)) for (let t = 0; t < S; t++) {
     const to = landing(c, R, S, t, s); if (to >= S) m.push([-1, s, t]);
   }
+  for (let i = S; i < c.length; i++) if (c[i] && !(c[i] & ICE) && !c[i - S]) m.push([-2, i]);
   return m;
 }
 
@@ -140,14 +150,14 @@ function key(c, R, S) {
 }
 
 // Strahlensuche; bei kleiner Tiefe vollständig. Liefert Zugliste oder null.
-export function solve(cells, lv, width = 500, maxDepth = 40) {
+export function solve(cells, lv, width = 500, maxDepth = 40, tap = true) {
   const { R, S } = lv;
   if (solved(cells)) return [];
   const ms = moves(lv), seen = new Set([key(cells, R, S)]);
   let layer = [{ c: cells, p: null, m: null }];
   for (let d = 0; d < maxDepth; d++) {
     const next = [];
-    for (const n of layer) for (const m of ms.concat(lifts(n.c, lv))) {
+    for (const n of layer) for (const m of tap ? ms.concat(lifts(n.c, lv)) : ms) {
       const c = act(n.c, lv, m);
       const node = { c, p: n, m };
       if (solved(c)) { const path = []; for (let x = node; x.m; x = x.p) path.unshift(x.m); return path; }

@@ -1,18 +1,18 @@
-import {act,settle,solve,solved,ICE,WILD} from '../core.js';
+import {act,settle,solve,solved,moves,ICE,WILD} from '../core.js';
 import fs from 'fs';
 let seed=20261222;const rnd=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
 const ri=n=>Math.floor(rnd()*n);
 const shuf=a=>{for(let i=a.length;i>1;){const j=ri(i--);[a[i],a[j]]=[a[j],a[i]]}return a};
 function spec(n){
  let R,S,G,C;
- if(n===1)[R,S,G,C]=[3,4,4,2];
- else if(n<=4)[R,S,G,C]=[3,4,3,3];
- else if(n<=10)[R,S,G,C]=[4,4,n<8?4:5,n<8?3:4];
- else if(n<=20)[R,S,G,C]=[4,5,6,4+(n>15)];
- else if(n<=35)[R,S,G,C]=[5,5,n<28?7:8,5];
- else if(n<=55)[R,S,G,C]=[5,6,n<46?8:9,n<46?5:6];
- else if(n<=75)[R,S,G,C]=[6,5,9,6];
- else [R,S,G,C]=[6,6,n<90?10:11,6];
+ if(n===1)[R,S,G,C]=[3,4,3,2];
+ else if(n<=4)[R,S,G,C]=[3,4,4,3];
+ else if(n<=9)[R,S,G,C]=[4,5,5,4];
+ else if(n<=16)[R,S,G,C]=[5,6,6,4+(n>12)];
+ else if(n<=30)[R,S,G,C]=[6,4,n<23?5:6,n<23?4:5];
+ else if(n<=50)[R,S,G,C]=[6,5,n<41?6:7,5];
+ else if(n<=70)[R,S,G,C]=[6,5,8,n<61?5:6];
+ else [R,S,G,C]=[6,6,n<86?9:10,6];
  const rest=n>5&&n%5===1;
  const f={rust:0,ice:0,wild:0,hide:0,gear:0};
  if(n>=11&&(n<=13||n%4===0))f.rust=1;
@@ -22,37 +22,54 @@ function spec(n){
  if(n>=51&&(n<=53||n%4===1))f.gear=1;
  return{R,S,G,C,rest,hard:n%5===0,...f};
 }
+// Rückwärts bauen: Dreier in eine Linie schieben, dann Ringe verdrehen.
+// So ist jedes Level allein durch Drehen lösbar.
+function build(R,S,G,C){
+ for(let t=0;t<80;t++){
+  const c=Array(R*S).fill(0);let g=0,fail=0;
+  const twist=p=>{for(let r=0;r<R;r++)if(rnd()<p){const k=ri(S),z=c.slice(r*S,r*S+S);for(let j=0;j<S;j++)c[r*S+(j+k)%S]=z[j]}};
+  while(g<G&&fail<60){
+   const s=ri(S);let h=0,ok=true;for(let r=0;r<R;r++)if(c[r*S+s]){if(h<r)ok=false;h=r+1}
+   if(!ok||h>R-3){fail++;twist(1);continue}
+   const p=ri(h+1);for(let r=h-1;r>=p;r--)c[(r+3)*S+s]=c[r*S+s];for(let r=p;r<p+3;r++)c[r*S+s]=1+g%C;
+   g++;twist(.75);
+  }
+  if(g===G){twist(1);return c}
+ }
+ return null;
+}
+// Anteil der Partien, die ein unbedarfter Spieler nur mit Drehen schafft
+function naive(l){let w=0;const ms=moves(l),cnt=c=>c.filter(v=>v).length;
+ for(let g=0;g<10;g++){let c=l.c;for(let i=0;i<30&&!solved(c);i++){const n=cnt(c);let b,bs=1e9;for(const m of ms){const x=act(c,l,m);let p=0;for(let j=l.S;j<x.length;j++)if(x[j]&&x[j]===x[j-l.S])p++;const v=(cnt(x)<n?-10:0)-p*.7-rnd()*2;if(v<bs){bs=v;b=x}}c=b}w+=solved(c)}
+ return w/10}
 const make=q=>{
   const{R,S,G,C}=q,rings=Array(R).fill(0);
   if(q.gear){const a=ri(R-1);rings[a]={g:a+1,d:-1};rings[a+1]={g:a,d:-1}}
   if(q.rust){const o=rings.map((x,i)=>x?-1:i).filter(i=>i>=0);rings[o[ri(o.length)]]=1}
   const lv={R,S,rings};
-  let m=[];for(let g=0;g<G;g++){const f=1+g%C;m.push(f,f,f)}
-  for(let i=0;i<q.wild;i++)m[i*3]=WILD;
-  shuf(m);
-  // Säulenhöhen zufällig, unterste Reihe voll
-  const h=Array(S).fill(1);for(let i=m.length-S;i>0;){const j=ri(S);if(h[j]<R){h[j]++;i--}}
-  const c=Array(R*S).fill(0);h.forEach((x,j)=>{for(let r=0;r<x;r++)c[r*S+j]=m.pop()});
+  const c=build(R,S,G,C);if(!c)return null;
+  if(q.wild){const f=shuf([1,2,3,4,5,6].slice(0,C)).slice(0,q.wild);for(const x of f){const o=[];c.forEach((v,i)=>v===x&&o.push(i));c[o[ri(o.length)]]=WILD}}
   if(q.ice){const o=[];c.forEach((v,i)=>i>=S&&i<(R-1)*S&&v&&v!==WILD&&o.push(i));shuf(o);for(let i=0;i<q.ice;i++)c[o[i]]|=ICE}
   const b=c.join();settle(c,R,S);if(b!==c.join())return null;
   let hide=[];if(q.hide){const o=[];c.forEach((v,i)=>i>=S&&v&&v!==WILD&&!(v&ICE)&&o.push(i));hide=shuf(o).slice(0,q.hide)}
   return{lv,c,hide,rings};
 };
-const gOver={};const dif=[];const out=[],T=Date.now();
+const leicht=[];const out=[],T=Date.now();
 for(let n=1;n<=100;n++){
- const q=spec(n),want=n===1?2:n<4?3:3+9*Math.pow(n/100,.75)+(q.rest?-1:q.hard?1:0);
+ const q=spec(n),want=n===1?2:2.6+13*Math.pow(n/100,.8)+(q.rest?-1.2:q.hard?1.2:0);
  let best=null,bd=99,t=0;
- while(t++<(n<20?400:40)&&bd>.55){
+ while(t++<(n<20?150:best?40:1500)&&bd>.4){
   const x=make(q);if(!x)continue;const l={R:q.R,S:q.S,rings:x.rings,c:x.c,hide:x.hide};
-  const sol=solve(l.c,l,n<20?300:160,30);if(!sol||sol.length<2)continue;
-  if(n===1&&sol.some(m=>m[0]<0))continue;
-  if((n===2||n===3)&&!sol.some(m=>m[0]<0))continue;
-  if((q.gear||q.rust)&&(n<15||n>50&&n<54)&&!sol.some(m=>m[0]>=0&&x.rings[m[0]]))continue;
-  const d=Math.abs(sol.length-want);if(d<bd){bd=d;l.sol=sol;best=l}
+  const sol=solve(l.c,l,n<20?200:120,24,false);if(!sol||sol.length<2)continue;
+  if((q.gear||q.rust)&&(n<15||n>50&&n<54)&&!sol.some(m=>x.rings[m[0]]))continue;
+  const e=naive(l),d=Math.abs(sol.length+5*(1-e)-want);if(d<bd){bd=d;l.sol=sol;best=l;best.e=e}
  }
- const s2=solve(best.c,best,n<20?800:500,best.sol.length);if(s2&&s2.length<best.sol.length)best.sol=s2;
+ if(!best){console.log('nichts',n);process.exit(1)}
+ const s2=solve(best.c,best,500,best.sol.length,false);if(s2&&s2.length<best.sol.length)best.sol=s2;
+ leicht.push(Math.round(best.e*100));delete best.e;
  out.push(best);if(n%10===0)console.log(n,'par',best.sol.length,'Versuche',t,(Date.now()-T)/1000);
 }
+console.log('leicht %',leicht.join(' '));
 for(const[i,l]of out.entries()){let c=l.c;for(const m of l.sol)c=act(c,l,m);if(!solved(c))throw Error('Level '+(i+1))}
 fs.writeFileSync(new URL('../levels.js',import.meta.url),'// 100 Level, jeweils mit geprüfter Lösung (Zugformat siehe core.js)\nexport const LEVELS = [\n'+out.map(l=>JSON.stringify(l)).join(',\n')+'\n];\n');
-console.log('dif',dif.map(x=>x.toFixed(0)).join(' '));console.log('ok',out.map(l=>l.sol.length).join(' '));
+console.log('ok',out.map(l=>l.sol.length).join(' '));

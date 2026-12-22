@@ -1,6 +1,6 @@
 // Online immer die neueste Fassung, offline die zuletzt geladene.
 const CACHE = 'marble-attaq';
-const FILES = ['./', 'style.css', 'core.js', 'levels.js', 'scene.js', 'sound.js', 'game.js', 'three.module.min.js', 'manifest.webmanifest',
+const FILES = ['./', 'style.css', 'core.js', 'levels.js', 'scene.js', 'galton.js', 'sound.js', 'game.js', 'three.module.min.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'fonts/lilita-one-latin-400-normal.woff2', 'fonts/nunito-latin-600-normal.woff2', 'fonts/nunito-latin-800-normal.woff2'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'no-cache' }))))); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));

@@ -6,6 +6,7 @@ for (const [i, l] of LEVELS.entries()) for (let g = 0; g < 12; g++) {
   let c = l.c; const n = 1 + Math.floor(Math.random() * 25);
   for (let k = 0; k < n && !solved(c); k++) {
     const m = moves(l);
+    for (let q = l.S; q < c.length; q++) if (c[q] && !(c[q] & ICE) && !c[q - l.S]) m.push([-2, q]);
     for (let s = 0; s < l.S; s++) if (c[s] && !(c[s] & ICE)) { const t = Math.floor(Math.random() * l.S); if (landing(c, l.R, l.S, t, s) >= l.S) m.push([-1, s, t]); }
     c = act(c, l, m[Math.floor(Math.random() * m.length)]);
   }
