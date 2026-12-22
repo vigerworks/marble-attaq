@@ -1,6 +1,9 @@
 // Spielregeln und Löser für Marble Attaq.
 // Zustand: Array mit R*S Zellen, Index ring*S+feld. Ring 0 = unten/außen.
-// Zelle: 0 leer, 1..8 Farbe, 9 Joker, +16 = eingefroren.
+// Zelle: 0 leer, 1..8 Farbe, 9 Regenbogen, +16 = eingefroren.
+// Zug: [ring, felder] = drehen, [-1, von, nach] = Murmel aus Ring 0 der Linie
+// "von" anheben und oben auf Linie "nach" setzen. Durch das Anheben gibt es
+// keine Sackgassen.
 export const ICE = 16, WILD = 9;
 export const col = v => v & 15;
 
@@ -23,7 +26,7 @@ function triple(c, R, S, s) {
 }
 
 // Schwerkraft, Auftauen, Dreier abräumen, bis Ruhe ist.
-// log sammelt Phasen: {falls:[[von,nach]], thaws:[zelle], pops:[[z,z,z]]}
+// log sammelt Phasen: {falls:[[von,nach]], thaws:[zelle], pops:[[z,z,z]], wilds:[zelle]}
 export function settle(c, R, S, log) {
   for (;;) {
     const falls = log ? [] : null;
@@ -40,16 +43,23 @@ export function settle(c, R, S, log) {
         free++;
       }
     }
-    const thaws = [], pops = [];
+    const thaws = [], pops = [], wilds = [];
     for (let i = 0; i < c.length; i++) {
       if (c[i] & ICE && ((i >= S && match(c[i], c[i - S])) || (i + S < c.length && match(c[i], c[i + S])))) thaws.push(i);
     }
     for (const i of thaws) c[i] &= 15;
     for (let s = 0; s < S; s++) {
       const t = triple(c, R, S, s);
-      if (t) { pops.push(t); for (const i of t) c[i] = 0; }
+      if (!t) continue;
+      let f = 0, w = 0;
+      for (const i of t) { if (c[i] === WILD) w++; else f = c[i]; c[i] = 0; }
+      pops.push(t);
+      if (w && f) { // Regenbogen "falsch" benutzt: Übrige dieser Farbe werden selbst zum Regenbogen
+        let n = 0; for (const v of c) if (col(v) === f) n++;
+        for (let i = c.length - 1, k = n % 3; k > 0 && i >= 0; i--) if (col(c[i]) === f) { c[i] = WILD | (c[i] & ICE); wilds.push(i); k--; }
+      }
     }
-    if (log && (falls.length || thaws.length || pops.length)) log.push({ falls, thaws, pops });
+    if (log && (falls.length || thaws.length || pops.length)) log.push({ falls, thaws, pops, wilds });
     if (!thaws.length && !pops.length) return c;
   }
 }
@@ -68,6 +78,28 @@ export function turn(cells, lv, r, k, log) {
   return settle(c, R, S, log);
 }
 
+// oberster freier Platz einer Linie (ohne Zelle skip), -1 wenn voll
+export function landing(c, R, S, t, skip = -1) {
+  let r = R - 1;
+  if (c[r * S + t] && r * S + t !== skip) return -1;
+  while (r > 0 && (!c[(r - 1) * S + t] || (r - 1) * S + t === skip)) r--;
+  return r * S + t;
+}
+export function lift(cells, lv, from, t, log) {
+  const c = cells.slice(), to = landing(c, lv.R, lv.S, t, from), v = c[from];
+  c[from] = 0; c[to] = v & 15;
+  return settle(c, lv.R, lv.S, log);
+}
+export const act = (c, lv, m, log) => m[0] < 0 ? lift(c, lv, m[1], m[2], log) : turn(c, lv, m[0], m[1], log);
+
+function lifts(c, lv) {
+  const { R, S } = lv, m = [];
+  for (let s = 0; s < S; s++) if (c[s] && !(c[s] & ICE)) for (let t = 0; t < S; t++) {
+    const to = landing(c, R, S, t, s); if (to >= S) m.push([-1, s, t]);
+  }
+  return m;
+}
+
 export function moves(lv) {
   const m = [], half = lv.S / 2;
   for (let r = 0; r < lv.R; r++) {
@@ -81,26 +113,16 @@ export function moves(lv) {
 
 export const solved = c => c.every(v => !v);
 
-// Murmeln fallen nur nach unten. Jeder Dreier braucht eine Murmel ab Ring 2
-// und zwei ab Ring 1: reicht das nicht mehr, ist die Stellung verloren.
-export function dead(c, S) {
-  let n = 0, n0 = 0, n1 = 0;
-  for (let i = 0; i < c.length; i++) if (c[i]) { n++; if (i < S) n0++; else if (i < 2 * S) n1++; }
-  const g = n / 3;
-  return n > 0 && (n < 3 || n0 > g || n0 + n1 > 2 * g);
-}
-
 function score(c, R, S) {
-  let n = 0, n0 = 0, n1 = 0, pair = 0;
+  let n = 0, pair = 0, flat = 0;
   for (let i = 0; i < c.length; i++) {
     const v = c[i];
     if (!v) continue;
-    n++; if (i < S) n0++; else if (i < 2 * S) n1++;
+    n++; if (i < S) flat++;
     if (v & ICE) n += .6;
     if (i >= S && match(v, c[i - S])) pair++;
   }
-  const g = n / 3;
-  return n - pair * 1.1 - Math.min(2, g - n0) * .35 - Math.min(2, 2 * g - n0 - n1) * .35;
+  return n - pair * 1.1 + Math.max(0, flat - n / 3) * .3;
 }
 
 // Drehung des ganzen Turms ändert nichts: kleinste Drehung als Schlüssel
@@ -125,11 +147,10 @@ export function solve(cells, lv, width = 500, maxDepth = 40) {
   let layer = [{ c: cells, p: null, m: null }];
   for (let d = 0; d < maxDepth; d++) {
     const next = [];
-    for (const n of layer) for (const m of ms) {
-      const c = turn(n.c, lv, m[0], m[1]);
+    for (const n of layer) for (const m of ms.concat(lifts(n.c, lv))) {
+      const c = act(n.c, lv, m);
       const node = { c, p: n, m };
       if (solved(c)) { const path = []; for (let x = node; x.m; x = x.p) path.unshift(x.m); return path; }
-      if (dead(c, S)) continue;
       const k = key(c, R, S);
       if (seen.has(k)) continue;
       seen.add(k); node.h = score(c, R, S); next.push(node);

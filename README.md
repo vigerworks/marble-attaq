@@ -1,6 +1,6 @@
 # Marble Attaq
 
-3D-Sortierspiel im Browser, für Handy und Laptop. Du drehst die Ringe eines Holzturms, bis drei gleichfarbige Murmeln in einer Linie von innen nach außen liegen. Dann rollen sie ab. Ist der Turm leer, prasseln alle Murmeln durch ein Galtonbrett und bringen Punkte für Joker.
+3D-Sortierspiel im Browser, für Handy und Laptop. Du drehst die Ringe eines Holzturms, bis drei gleichfarbige Murmeln in einer Linie von innen nach außen liegen. Dann rollen sie ab. Murmeln im äußeren Ring lassen sich jederzeit wieder anheben, deshalb gibt es keine Sackgassen. Ist der Turm leer, prasseln alle Murmeln durch ein Galtonbrett und bringen Punkte für Joker.
 
 ## Starten
 
@@ -26,6 +26,7 @@ Das Spiel ist eine installierbare Web-App. In GitHub unter Settings → Pages de
 | `three.module.min.js` | three.js r186 (MIT), auf die genutzten Teile gekürzt |
 | `manifest.webmanifest`, `sw.js`, `icons/` | App-Beschreibung, Offline-Speicher, Symbole |
 | `fonts/` | Lilita One und Nunito (Open Font License) |
-| `tools/gen.mjs` | Levelgenerator: `npm run levels`, dauert rund 10 Minuten |
+| `tools/gen.mjs` | Levelgenerator: `npm run levels`, dauert rund 2 Minuten |
+| `tools/pruefen.mjs` | Spielt planlos an und prüft, dass jedes Level lösbar bleibt |
 
 Ab Level 101 kommen gespiegelte und umgefärbte Fassungen der schweren Level. Der Spielstand liegt im Browser des jeweiligen Geräts.
