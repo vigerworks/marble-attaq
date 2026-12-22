@@ -1,0 +1,388 @@
+import { T, makeKit, STEP, WIDE, RIN, BALL, WORLDS } from './scene.js';
+import { turn, settle, spin, solve, solved, dead, ICE } from './core.js';
+import { LEVELS } from './levels.js';
+import * as snd from './sound.js';
+
+const $ = i => document.getElementById(i), TAU = Math.PI * 2;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- Spielstand ---------- */
+const KEY = 'marble-attaq-1';
+const save = { lvl: 1, best: 0, stars: {}, pts: 0, won: 0, tip: 5, mag: 2, ray: 2, snd: true, sym: false, seen: {} };
+try { Object.assign(save, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { }
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { } };
+snd.sound.on = save.snd;
+const JOKER = 400; // Punkte je Joker
+const PRIZE = [['tip', 'Tipp'], ['mag', 'Magnet'], ['tip', 'Tipp'], ['ray', 'Röntgen']];
+
+/* ---------- Bühne ---------- */
+let gl;
+try { gl = new T.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' }); }
+catch (e) { $('load').textContent = 'Dieses Gerät zeigt hier kein 3D an. Bitte einen anderen Browser versuchen.'; throw e; }
+gl.shadowMap.enabled = true; gl.shadowMap.type = T.PCFShadowMap;
+gl.toneMapping = T.NeutralToneMapping; gl.toneMappingExposure = 1.05;
+const scene = new T.Scene(), cam = new T.PerspectiveCamera(28, 1, .5, 200), kit = makeKit(gl);
+scene.environment = kit.env; scene.environmentIntensity = .75; scene.background = new T.Color(WORLDS[0]);
+const sun = new T.DirectionalLight('#fff1d8', 2.5), hemi = new T.HemisphereLight('#ffffff', '#c98d62', .7);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0006; sun.shadow.normalBias = .03; sun.shadow.radius = 4;
+Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 1, far: 50 });
+scene.add(sun, sun.target, hemi);
+const floor = new T.Mesh(new T.PlaneGeometry(80, 80), new T.ShadowMaterial({ opacity: .28 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -.66; floor.receiveShadow = true; scene.add(floor);
+
+const B = { n: 7, dx: 1.3, rows: 8, dy: 1.02, pin: .12, r: .3, deep: 4.4, y0: -30, val: [50, 15, 5, 2, 5, 15, 50], pins: [] };
+for (let r = 0; r < B.rows; r++) { const o = r % 2; for (let i = 0; i <= B.n - o; i++) { const x = (i - (B.n - o) / 2) * B.dx; if (Math.abs(x) < 3.5) B.pins.push([x, (B.rows - r) * B.dy - .35, r]); } }
+let boardG = null;
+
+/* ---------- Tweens und Bild ---------- */
+let tweens = [], dirty = 3, drag = null, preview = null, galton = null, clock = 0;
+const eio = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2, eo = t => 1 - Math.pow(1 - t, 3);
+const back = t => 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2);
+const tw = (ms, fn, ease = eio, wait = 0) => new Promise(ok => tweens.push({ t: -wait, ms: calm ? ms * .4 : ms, fn, ease, ok }));
+const pause = ms => tw(ms, () => { });
+function advance(ms) {
+  clock += ms;
+  const now = tweens; tweens = [];
+  for (const w of now) {
+    w.t += ms; if (w.t < 0) { tweens.push(w); continue; }
+    const k = Math.min(1, w.t / w.ms); w.fn(w.ease(k)); if (k < 1) tweens.push(w); else w.ok();
+  }
+  if (preview) showPreview(ms);
+  if (galton) stepGalton(ms);
+}
+let prev = 0, manual = !!window.handbetrieb;
+function frame(t) {
+  requestAnimationFrame(frame);
+  const ms = Math.min(50, t - prev); prev = t; if (manual) return;
+  const busy = tweens.length || drag || preview || galton;
+  if (busy) dirty = 3; advance(ms);
+  if (dirty > 0) { dirty--; gl.render(scene, cam); }
+}
+
+/* ---------- Kamera ---------- */
+const view = { mix: 0 }; // 0 = Turm, 1 = Galtonbrett
+function pose(cx, cy, cz, hw, hh, elev, top, bot) {
+  const W = innerWidth, H = innerHeight, t = Math.tan(cam.fov * Math.PI / 360), free = Math.max(.3, (H - top - bot) / H);
+  const d = Math.max(hh / (t * free), hw / (t * W / H * .97)), up = [Math.cos(elev), -Math.sin(elev)];
+  const off = -((bot - top) / 2 / H) * 2 * d * t;
+  const tg = new T.Vector3(cx, cy + up[0] * off, cz + up[1] * off);
+  return { tg, p: new T.Vector3(tg.x, tg.y + Math.sin(elev) * d, tg.z + Math.cos(elev) * d) };
+}
+function camera() {
+  const R = game ? game.lv.R : 4, o = RIN + (R - .5) * WIDE + .85, small = innerHeight < 520;
+  const a = pose(0, R * STEP * .3, 0, o * 1.05, o * .95 + R * STEP * .2, innerHeight > innerWidth ? 1.2 : 1.06, small ? 62 : 72, small ? 70 : 100);
+  const hh = (B.rows * B.dy + B.deep + 2.9) / 2, b = pose(0, B.y0 + (B.rows * B.dy + 1.6 - B.deep) / 2, 0, B.n * B.dx / 2 + .6, hh, .1, 122, 24);
+  const m = view.mix, p = a.p.lerp(b.p, m), g = a.tg.lerp(b.tg, m);
+  cam.position.copy(p); cam.lookAt(g); cam.updateMatrixWorld();
+  const s = 1 - m; sun.position.set(-7, 16 * s + 6 * m + g.y, 6 + 10 * m); sun.target.position.copy(g); sun.target.updateMatrixWorld();
+  dirty = 3;
+}
+function resize() {
+  const W = innerWidth, H = innerHeight; if (!W || !H) return;
+  gl.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); gl.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); camera();
+}
+addEventListener('resize', resize);
+const lum = c => { const k = new T.Color(c); return k.r * .3 + k.g * .6 + k.b * .1; };
+function world(n) {
+  const c = WORLDS[Math.floor((n - 1) / 10) % WORLDS.length], a = scene.background.clone(), b = new T.Color(c), dark = lum(c) < .12;
+  document.documentElement.style.setProperty('--bg', c);
+  const e = scene.environmentIntensity, e2 = dark ? .6 : .75;
+  tw(700, k => { scene.background.copy(a).lerp(b, k); scene.environmentIntensity = e + (e2 - e) * k; });
+}
+
+/* ---------- Level ---------- */
+let game = null, busy = false, magnet = null, run = 0;
+function level(n) { // ab 101: gespiegelte, umgefärbte Fassungen der schweren Level
+  if (n <= LEVELS.length) return LEVELS[n - 1];
+  const l = LEVELS[60 + (n * 17) % 40], S = l.S, mir = n % 2, p = [1, 2, 3, 4, 5, 6]; let q = n * 7919;
+  for (let i = 5; i > 0; i--) { q = (q * 48271) % 2147483647; const j = q % (i + 1);[p[i], p[j]] = [p[j], p[i]]; }
+  const c = l.c.map((v, i) => { const s = i % S, w = l.c[i - s + (mir ? (S - s) % S : s)], f = w & 15; return w ? (f < 9 ? p[f - 1] : f) | (w & ICE) : 0; });
+  return { ...l, c, hide: l.hide.map(i => i - i % S + (mir ? (S - i % S) % S : i % S)), sol: l.sol.map(([r, k]) => [r, mir ? -k : k]) };
+}
+const rad = r => RIN + (game.lv.R - 1 - r) * WIDE;
+const yOf = r => (r + 1) * STEP + BALL - .1;
+function place(m, r, a) { m.position.set(Math.sin(a) * rad(r), yOf(r), Math.cos(a) * rad(r)); }
+function cellPos(i) { const S = game.lv.S, r = Math.floor(i / S), a = (i % S) / S * TAU; return new T.Vector3(Math.sin(a) * rad(r), yOf(r), Math.cos(a) * rad(r)); }
+function roll(m, dx, dz) { const d = Math.hypot(dx, dz); if (d > 1e-4) m.userData.m.rotateOnWorldAxis(new T.Vector3(dz / d, 0, -dx / d), d / BALL); }
+function gutterPos(j) { const g = game.base.userData.gutter, a = .22 + j * .56 / g; return new T.Vector3(Math.sin(a) * g, .02, Math.cos(a) * g); }
+
+function clear() {
+  if (!game) return;
+  scene.remove(game.root); game.root.traverse(o => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && o.geometry.type !== 'SphereGeometry' && o.geometry.type !== 'IcosahedronGeometry' && !o.isSprite) o.geometry.dispose(); });
+}
+async function start(n) {
+  const my = ++run; tweens = []; galton = preview = drag = null; endMagnet(); clear(); view.mix = 0; $('score').hidden = true; document.body.classList.remove('away');
+  if (boardG) { scene.remove(boardG); boardG = null; }
+  const lv = level(n); save.lvl = n; keep();
+  game = { n, lv, c: lv.c.slice(), id: [], out: [], moves: 0, hist: [], path: lv.sol.slice(), rings: [], root: new T.Group(), over: false };
+  const { R, S, root } = Object.assign(game, { R: lv.R, S: lv.S });
+  game.base = kit.base(R); root.add(game.base);
+  for (let r = 0; r < R; r++) { const g = kit.ring(r, R, S, lv.rings[r]); game.rings.push(g); root.add(g); }
+  root.add(kit.knob(R));
+  game.id = lv.c.map((v, i) => { if (!v) return null; const m = kit.marble(v, save.sym); if (lv.hide.includes(i)) { m.userData.hidden = true; kit.look(m, save.sym); } root.add(m); return m; });
+  scene.add(root); world(n); camera(); hud(); busy = true;
+  game.rings.forEach((g, r) => { const y = g.position.y; tw(520, k => { g.position.y = y + (1 - k) * 5; g.rotation.y = (1 - k) * (r % 2 ? 1.6 : -1.6); g.scale.setScalar(.6 + .4 * k); }, eo, r * 60); g.position.y = y + 5; g.scale.setScalar(.6); });
+  const last = game.id.map((m, i) => { if (!m) return; const p = cellPos(i); m.position.set(p.x, 14, p.z); m.visible = false; return tw(420, k => { m.visible = true; m.position.y = p.y + (1 - k) * 9; }, t => { const q = t * 1.35; return q < 1 ? q * q : 1 - .12 * Math.sin((q - 1) / .35 * Math.PI); }, 380 + (i % S) * 45 + Math.floor(i / S) * 35); });
+  await Promise.all(last.filter(Boolean)); if (my !== run) return; snd.clack(); busy = false; intro(n);
+}
+
+const NEWS = {
+  1: ['Dreh die Ringe', 'Liegen drei gleiche Farben in einer Linie von innen nach außen, rollen sie in die Rinne. Räum den ganzen Turm leer.'],
+  4: ['Murmeln rollen nach', 'Der Turm wächst. Ist unter einer Murmel Platz, rollt sie eine Stufe hinab, und zurück nach oben kommt sie nicht. Also erst schauen, dann drehen.'],
+  11: ['Rostiger Ring', 'Der rostbraune Ring klemmt. Er schafft pro Zug nur ein Feld.'],
+  21: ['Eismurmel', 'Eingefrorene Murmeln bleiben liegen, auch wenn unter ihnen Platz ist. Eine gleiche Farbe direkt daneben in der Linie taut sie auf.'],
+  31: ['Regenbogenmurmel', 'Sie passt zu jeder Farbe. Heb sie für die Farbe auf, von der es nur zwei gibt.'],
+  41: ['Verdeckte Murmeln', 'Graue Murmeln zeigen ihre Farbe erst, wenn sie rollen oder neben ihrer eigenen Farbe in der Linie liegen. Der Röntgenblick deckt alle sofort auf.'],
+  51: ['Zahnräder', 'Die beiden Messingringe greifen ineinander: Drehst du einen, dreht der andere gegenläufig mit.']
+};
+function intro(n) {
+  if (!NEWS[n] || save.seen[n]) return; save.seen[n] = 1; keep();
+  card(`<h2>${NEWS[n][0]}</h2><p>${NEWS[n][1]}</p><div class="row"><button class="go" data-a="close">Los geht’s</button></div>`);
+}
+
+/* ---------- Züge ---------- */
+const snap = () => ({ c: game.c.slice(), id: game.id.slice(), out: game.out.slice(), ice: game.id.map(m => m && m.userData.ice ? 1 : 0), path: game.path });
+const partner = r => { const t = game.lv.rings[r]; return t && t.g !== undefined ? t : null; };
+function turnView(r, a) { // Ring samt Murmeln live um Winkel a drehen
+  const S = game.S, one = (q, w) => {
+    game.rings[q].rotation.y = w;
+    for (let s = 0; s < S; s++) { const m = game.id[q * S + s]; if (m && m !== magnet?.m) { const x = m.position.x, z = m.position.z; place(m, q, s / S * TAU + w); roll(m, m.position.x - x, m.position.z - z); } }
+  };
+  one(r, a); const p = partner(r); if (p) one(p.g, a * p.d);
+}
+async function commit(r, k, from) {
+  const S = game.S, my = run; stopPreview(); busy = true;
+  const to = k * TAU / S;
+  await tw(Math.max(90, Math.min(420, Math.abs(to - from) * 260)), t => turnView(r, from + (to - from) * t), back);
+  if (my !== run) return; turnView(r, to); snd.tick();
+  const n = ((k % S) + S) % S; if (!n) { turnView(r, 0); busy = false; return; }
+  game.hist.push(snap()); game.moves++;
+  const kk = n > S / 2 ? n - S : n, p0 = game.path && game.path[0];
+  game.path = p0 && p0[0] === r && ((p0[1] - kk) % S === 0) ? game.path.slice(1) : null;
+  const log = [], c = turn(game.c, game.lv, r, k, log);
+  spin(game.id, S, r, k); const p = partner(r); if (p) spin(game.id, S, p.g, k * p.d);
+  game.rings.forEach(g => g.rotation.y = 0);
+  game.c = c; hud(); await play(log, my);
+}
+async function play(log, my) {
+  const S = game.S; let chain = 0; reveal();
+  for (const ph of log) {
+    const jobs = [];
+    for (const [a, b] of ph.falls) {
+      const m = game.id[a]; game.id[a] = null; game.id[b] = m; const p = m.position.clone(), q = cellPos(b), n = Math.floor(a / S) - Math.floor(b / S);
+      if (m.userData.hidden) show(m);
+      jobs.push(tw(130 + 110 * n, k => { const x = m.position.x, z = m.position.z; m.position.lerpVectors(p, q, k); m.position.y += Math.abs(Math.sin(k * Math.PI * n)) * .16; roll(m, m.position.x - x, m.position.z - z); }, t => t * t * (1.6 - .6 * t)).then(() => snd.clack()));
+    }
+    await Promise.all(jobs); if (my !== run) return; reveal();
+    for (const i of ph.thaws) { const m = game.id[i], e = m.userData.ice; if (!e) continue; m.userData.ice = null; snd.crack(); tw(320, k => { e.scale.setScalar(1 + k * .7); e.rotation.y += .1; if (k === 1) m.remove(e); }, eo); }
+    if (ph.thaws.length) await pause(220); if (my !== run) return;
+    const lift = [];
+    for (const t of ph.pops) {
+      snd.pop(chain++); const ms = t.map(i => { const m = game.id[i]; game.id[i] = null; if (m.userData.hidden) show(m); return m; });
+      ms.forEach((m, j) => { const p = m.position.clone(); lift.push(tw(240, k => { m.position.y = p.y + Math.sin(k * Math.PI / 2) * .55; m.scale.setScalar(1 + .22 * Math.sin(k * Math.PI)); }, eo, j * 50).then(() => {
+        const g = game.out.length; game.out.push(m); m.userData.s.visible = false; const a = m.position.clone(), q = gutterPos(g), a0 = Math.atan2(a.x, a.z), r0 = Math.hypot(a.x, a.z), r1 = Math.hypot(q.x, q.z); let a1 = Math.atan2(q.x, q.z); while (a1 - a0 > Math.PI) a1 -= TAU; while (a1 - a0 < -Math.PI) a1 += TAU;
+        m.userData.fly = tw(620, k => { if (m.userData.gone) return; const w = a0 + (a1 - a0) * k, rr = r0 + (r1 - r0) * k, x = m.position.x, z = m.position.z; m.position.set(Math.sin(w) * rr, a.y + (q.y - a.y) * k * k + Math.sin(k * Math.PI) * 1.1, Math.cos(w) * rr); m.scale.setScalar(1 - .38 * k); roll(m, m.position.x - x, m.position.z - z); }).then(() => snd.clack());
+      })); });
+    }
+    await Promise.all(lift); if (my !== run) return;
+  }
+  if (chain > 1) toast(chain > 2 ? `Kette aus ${chain}! Herrlich.` : 'Doppelt abgeräumt!');
+  busy = false;
+  if (solved(game.c)) return win(my);
+  const d = dead(game.c, S); $('bUndo').classList.toggle('pulse', d);
+  if (d) toast('Sackgasse: Es liegen zu viele Murmeln unten. Geh ein paar Züge zurück.', 5000);
+}
+function show(m) { m.userData.hidden = false; kit.look(m, save.sym); tw(300, k => m.scale.setScalar(1 + .3 * Math.sin(k * Math.PI)), eo); }
+function reveal() {
+  const S = game.S, f = i => game.c0[i] ? game.c0[i] : 0; game.c0 = game.id.map(m => m ? m.userData.f : 0);
+  game.id.forEach((m, i) => { if (m && m.userData.hidden && (f(i - S) === m.userData.f || f(i + S) === m.userData.f)) show(m); });
+}
+function undo(steps = 1) {
+  if (busy || !game || !game.hist.length) return; endMagnet(); stopPreview(); $('bUndo').classList.remove('pulse');
+  let h; while (steps-- && game.hist.length) { h = game.hist.pop(); game.moves--; }
+  const was = new Set(game.out); game.c = h.c; game.id = h.id; game.out = h.out; game.path = h.path; busy = true; const my = run;
+  const j = h.id.map((m, i) => {
+    if (!m) return; const p = m.position.clone(), q = cellPos(i), s = m.scale.x, fly = was.has(m);
+    if (fly) { m.userData.gone = true; kit.look(m, save.sym); }
+    if (h.ice[i] && !m.userData.ice) { const t = kit.marble(m.userData.f | ICE, false).userData.ice; m.add(t); m.userData.ice = t; }
+    if (p.distanceTo(q) < .01 && s === 1) return;
+    return tw(fly ? 420 : 260, k => { m.position.lerpVectors(p, q, k); m.position.y += Math.sin(k * Math.PI) * (fly ? 1.4 : .5); m.scale.setScalar(s + (1 - s) * k); });
+  });
+  snd.tick(); hud(); return Promise.all(j).then(() => { h.id.forEach(m => m && (m.userData.gone = false)); if (my === run) busy = false; });
+}
+
+/* ---------- Hilfen ---------- */
+function stopPreview() { if (!preview) return; const p = preview; preview = null; turnView(p.r, 0); glow(-1); }
+function showPreview(ms) { // Ring macht den Zug vor, bis der Spieler zugreift
+  const p = preview; p.t += ms; const c = p.t % 2100, k = c < 900 ? eio(c / 900) : c < 1450 ? 1 : c < 1800 ? 1 - eio((c - 1450) / 350) : 0;
+  turnView(p.r, p.k * TAU / game.S * k); glow(p.r, .3 + .2 * Math.sin(p.t / 180));
+}
+function glow(r, o = .28) { const p = r >= 0 && partner(r); game.rings.forEach((g, i) => g.userData.glow.material.opacity = i === r ? o : p && p.g === i ? o * .7 : 0); dirty = 3; }
+const lv0 = c => ({ ...game.lv, c });
+function hint() {
+  if (busy || preview || game.over) return; endMagnet();
+  if (save.tip < 1) return toast('Keine Tipps mehr. Neue gibt es am Galtonbrett.');
+  busy = true; const my = run; toast('Ich schaue …', 900);
+  setTimeout(() => {
+    if (my !== run) return; busy = false; let path = game.path;
+    if (!path || !path.length) path = dead(game.c, game.S) ? null : solve(game.c, game.lv, 70, 24) || solve(game.c, game.lv, 260, 24);
+    if (!path) { // zurück bis zu einer Stellung, die sicher aufgeht
+      for (let i = game.hist.length - 1; i >= 0; i--) {
+        const h = game.hist[i], q = h.path || (dead(h.c, game.S) ? null : solve(h.c, game.lv, 70, 24));
+        if (q) { h.path = q; const n = game.hist.length - i; return card(`<h2>Hier geht es nicht weiter</h2><p>Von dieser Stellung finde ich keinen Weg mehr. ${n === 1 ? 'Einen Zug' : n + ' Züge'} vorher klappt es noch. Das kostet keinen Tipp.</p><div class="row"><button class="alt" data-a="close">Selbst probieren</button><button class="go" data-a="back" data-n="${n}">Zurückgehen</button></div>`); }
+      }
+      return toast('Am besten neu starten, das kostet nichts.');
+    }
+    game.path = path; save.tip--; keep(); hud(); const [r, k] = path[0]; preview = { r, k, t: 0 };
+    const nr = game.R - r; toast(`${nr === 1 ? 'Innerster Ring' : r === 0 ? 'Äußerster Ring' : nr + '. Ring von innen'}: ${Math.abs(k)} ${Math.abs(k) === 1 ? 'Feld' : 'Felder'} ${k > 0 ? 'gegen den' : 'im'} Uhrzeigersinn`, 6000);
+  }, 60);
+}
+function startMagnet() {
+  if (magnet) return endMagnet(); if (busy || game.over) return; stopPreview();
+  if (save.mag < 1) return toast('Kein Magnet mehr. Neue gibt es am Galtonbrett.');
+  magnet = { m: null }; $('bMag').classList.add('on'); toast('Tippe die Murmel an, die du anheben willst.', 6000);
+}
+function endMagnet() {
+  $('bMag').classList.remove('on'); if (!magnet) return; const { m, i } = magnet; magnet = null;
+  if (m) { const p = m.position.clone(), q = cellPos(i); tw(200, k => m.position.lerpVectors(p, q, k)); }
+}
+async function magnetTap(cell, slot) {
+  const S = game.S, R = game.R;
+  if (!magnet.m) {
+    if (cell < 0 || !game.id[cell]) return toast('Tippe direkt auf eine Murmel.', 3000);
+    const m = game.id[cell], y = m.position.y; magnet.m = m; magnet.i = cell; snd.tick(); toast('Jetzt die Linie antippen, auf die sie soll. Sie landet dort oben.', 6000);
+    return tw(260, k => m.position.y = y + 1.6 * k, back);
+  }
+  if (cell === magnet.i) return endMagnet();
+  let top = -1; for (let r = R - 1; r >= 0; r--) { if (game.c[r * S + slot] && r * S + slot !== magnet.i) break; top = r; }
+  if (top < 0) { snd.nope(); return toast('Diese Linie ist voll.', 2500); }
+  const { m, i } = magnet, my = run, to = top * S + slot; if (to === i) return endMagnet();
+  magnet = null; $('bMag').classList.remove('on'); busy = true; save.mag--; keep();
+  const h = snap(); game.hist.push(h); game.moves++; game.path = null;
+  game.c = game.c.slice(); game.c[to] = game.c[i] & 15; game.c[i] = 0; game.id[to] = m; game.id[i] = null;
+  if (m.userData.ice) { m.remove(m.userData.ice); m.userData.ice = null; } hud();
+  const p = m.position.clone(), q = cellPos(to); await tw(460, k => { m.position.lerpVectors(p, q, k); m.position.y += Math.sin(k * Math.PI) * 1.5; });
+  if (my !== run) return; snd.clack(); const log = []; settle(game.c, R, S, log); await play(log, my);
+}
+function ray() {
+  if (busy) return; const h = game.id.filter(m => m && m.userData.hidden); if (!h.length) return toast('Hier ist nichts verdeckt.');
+  if (save.ray < 1) return toast('Kein Röntgenblick mehr. Neue gibt es am Galtonbrett.');
+  save.ray--; keep(); hud(); h.forEach((m, i) => setTimeout(() => show(m), i * 80)); snd.pop(3);
+}
+
+/* ---------- Finale am Galtonbrett ---------- */
+const starsFor = () => { const o = game.moves - game.lv.sol.length; return o <= 1 ? 3 : o <= 4 ? 2 : 1; };
+async function win(my) {
+  game.over = true; busy = true; $('bUndo').classList.remove('pulse'); document.body.classList.add('away'); $('toast').classList.remove('show');
+  const st = starsFor(); await pause(750); if (my !== run) return; snd.fanfare();
+  game.rings.forEach((g, r) => tw(1100, k => g.rotation.y = (r % 2 ? 1 : -1) * k * TAU, eio));
+  const ms = game.out.slice(), g0 = game.base.userData.gutter, pos = ms.map(m => Math.atan2(m.position.x, m.position.z));
+  await tw(1100, k => ms.forEach((m, i) => { const a = pos[i] + k * k * 5, x = m.position.x, z = m.position.z; m.position.set(Math.sin(a) * g0, .02 + Math.max(0, k - .55) * 4 * Math.abs(Math.sin(k * 9 + i)), Math.cos(a) * g0); roll(m, m.position.x - x, m.position.z - z); }), t => t);
+  if (my !== run) return;
+  boardG = kit.board(B); boardG.position.y = B.y0; scene.add(boardG); snd.pop(4);
+  const top = B.y0 + B.rows * B.dy + 2.1, from = ms.map(m => m.position.clone());
+  await tw(1500, k => { view.mix = k; camera(); ms.forEach((m, i) => { const q = Math.min(1, k * 1.15); m.position.set(from[i].x * (1 - q) + q * ((i % 3 - 1) * .5), from[i].y * (1 - q) + q * (top + .7 * i), from[i].z * (1 - q)); m.scale.setScalar(.62 + (B.r / BALL - .62) * q); }); });
+  if (my !== run) return;
+  $('score').hidden = false; $('pts').textContent = '0'; $('mult').textContent = st > 1 ? `× ${st} Sterne` : '1 Stern';
+  galton = { b: ms.map((m, i) => ({ m, x: (i % 3 - 1) * .5 + Math.random() * .1, y: top - B.y0 + .7 * i, vx: 0, vy: 0, bin: -1 })), fill: Array(B.n).fill(0), sum: 0, st, my, acc: 0, fast: 1.25, end: 0 };
+}
+function stepGalton(ms) {
+  const G = galton, h = 1 / 240, W = B.n * B.dx / 2; G.acc += Math.min(ms, 50) * G.fast / 1000;
+  while (G.acc > h) {
+    G.acc -= h;
+    for (const b of G.b) {
+      b.t = Math.hypot(b.vx, b.vy) < .5 ? (b.t || 0) + h : 0; if (b.t > .4) { b.vx += (Math.random() - .5) * 4; b.vy += 2; b.t = 0; } // festgeklemmt: anstupsen
+      if (b.bin >= 0) continue; const x0 = b.x, y0 = b.y; b.vx *= 1 - 4 * h; b.vy -= 17 * h; b.vy = Math.max(b.vy, -9); b.x += b.vx * h; b.y += b.vy * h;
+      const H = B.rows * B.dy;
+      if (b.y > H + .55) { const lim = Math.max(.24, Math.min(.62, (b.y - H) * .55)); if (Math.abs(b.x) > lim) { b.x = Math.sign(b.x) * lim; b.vx *= -.3; } }
+      for (const p of B.pins) { const dx = b.x - p[0], dy = b.y - p[1], q = dx * dx + dy * dy, m = B.r + B.pin; if (q < m * m) { const d = Math.sqrt(q) || .01, nx = dx / d, ny = dy / d, v = b.vx * nx + b.vy * ny; b.x = p[0] + nx * m; b.y = p[1] + ny * m; if (v < 0) { b.vx -= 1.1 * v * nx; b.vy -= 1.1 * v * ny; b.vx += (Math.random() - .5) * .8; if (v < -1) snd.pin(p[2]); } } }
+      if (Math.abs(b.x) > W - B.r) { b.x = Math.sign(b.x) * (W - B.r); b.vx *= -.5; }
+      if (b.y < -.1) {
+        const i = Math.max(0, Math.min(B.n - 1, Math.floor((b.x + W) / B.dx))), k = G.fill[i]++; b.bin = i;
+        const m = b.m, p = new T.Vector3(b.x, b.y, 0), q = new T.Vector3(-W + (i + .5) * B.dx + (k % 2 ? .29 : -.29), -B.deep + B.r + Math.floor(k / 2) * .56 + (k % 2 ? .06 : 0), (k % 3) * .04);
+        tw(120 + 330 * Math.sqrt(Math.max(.05, (p.y - q.y) / B.deep)) / G.fast, t => m.position.set(p.x + (q.x - p.x) * t, B.y0 + p.y + (q.y - p.y) * t, q.z * t), t => t * t).then(() => { if (galton !== G) return; snd.bin(B.val[i]); G.sum += B.val[i]; $('pts').textContent = G.sum * G.st; });
+      }
+      else { b.m.userData.m.rotation.z -= (b.x - x0) / B.r; b.m.userData.m.rotation.x += (y0 - b.y) * .6; b.m.position.set(b.x, B.y0 + b.y, 0); }
+    }
+    if (G.b.every(b => b.bin >= 0)) { G.end += h; if (G.end > 1.1) { galton = null; finish(G); return; } }
+  }
+}
+const STAR = '<svg viewBox="0 0 24 24" class="CLS"><path d="m12 3 2.800 5.800 6.200.9-4.500 4.400 1.100 6.200L12 17.400l-5.600 2.900 1.100-6.200L3 9.700l6.200-.9Z"/></svg>'.replace(/(\.\d)00/g, '$1');
+function finish(G) {
+  const pts = G.sum * G.st, n = game.n, old = save.pts, got = []; save.stars[n] = Math.max(save.stars[n] || 0, G.st); save.best = Math.max(save.best, n);
+  save.pts += pts; while (save.pts >= JOKER) { save.pts -= JOKER; const p = PRIZE[save.won++ % 4]; save[p[0]]++; got.push(p[1]); }
+  save.lvl = n + 1; keep(); const o = game.moves - game.lv.sol.length;
+  const word = o < 0 ? 'Besser als der Computer!' : o === 0 ? 'So gut wie der Computer!' : G.st === 3 ? 'Stark gelöst!' : 'Turm geräumt!';
+  card(`<h2>${word}</h2><div class="stars" aria-label="${G.st} von 3 Sternen">${[1, 2, 3].map(i => STAR.replace('CLS', i <= G.st ? 'on' : '')).join('')}</div>
+   <p>Level ${n} mit ${game.moves} Zügen, der Computer braucht ${game.lv.sol.length}. Das Galtonbrett bringt ${pts} Punkte.</p>
+   ${got.length ? `<p><b>Neuer Joker: ${got.join(', ')}</b></p>` : ''}<div class="bar"><b id="fill" style="width:${got.length ? 0 : old / JOKER * 100}%"></b></div><p>Noch ${JOKER - save.pts} Punkte bis zum nächsten Joker</p>
+   <div class="row"><button class="alt" data-a="again">Nochmal</button><button class="go" data-a="next">Weiter</button></div>`, true);
+  setTimeout(() => { const f = $('fill'); if (f) f.style.width = save.pts / JOKER * 100 + '%'; }, 250); if (got.length) snd.fanfare();
+}
+
+/* ---------- Oberfläche ---------- */
+let toastT = 0;
+function toast(s, ms = 2600) { const t = $('toast'); t.textContent = s; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+function hud() {
+  $('lvl').textContent = 'Level ' + game.n; $('mv').textContent = game.moves; $('goal').textContent = '★★★ bis ' + (game.lv.sol.length + 1); $('stat').title = 'Bis dahin gibt es drei Sterne';
+  for (const [b, k] of [['bHint', 'tip'], ['bMag', 'mag'], ['bRay', 'ray']]) $(b).firstElementChild.textContent = save[k];
+  $('bRay').hidden = !game.lv.hide.length; $('bUndo').disabled = !game.hist.length;
+}
+let sticky = false, focusBack = null;
+function card(html, hold = false) { sticky = hold; if ($('veil').hidden) focusBack = document.activeElement; $('card').innerHTML = html; $('veil').hidden = false; $('card').focus(); }
+function shut() { $('veil').hidden = true; focusBack?.focus?.(); }
+function levels() {
+  const open = Math.max(save.best + 3, save.lvl), N = Math.max(LEVELS.length, open);
+  card(`<h2>Level</h2><div id="grid">${Array.from({ length: N }, (_, i) => `<button data-a="lvl" data-n="${i + 1}" class="${i + 1 === game.n ? 'cur' : ''}" ${i + 1 > open ? 'disabled' : ''} aria-label="Level ${i + 1}, ${save.stars[i + 1] || 0} Sterne">${i + 1}<small>${'★'.repeat(save.stars[i + 1] || 0)}</small></button>`).join('')}</div><div class="row"><button class="go" data-a="close">Zurück zum Spiel</button></div>`);
+  $('grid').querySelector('.cur')?.scrollIntoView({ block: 'center' });
+}
+function settings() {
+  const o = (k, t) => `<button class="opt" data-a="opt" data-k="${k}" aria-pressed="${save[k]}"><span>${t}</span><span>${save[k] ? 'An' : 'Aus'}</span></button>`;
+  card(`<h2>Marble Attaq</h2><p>Drei gleiche Farben in einer Linie von innen nach außen rollen ab. Der Magnet setzt eine Murmel oben auf eine andere Linie. Am Laptop gehen auch die Pfeiltasten, Z für Zurück und T für Tipp.</p>${o('snd', 'Töne')}${o('sym', 'Symbole auf den Murmeln')}<div class="row"><button class="go" data-a="close">Fertig</button></div>`);
+}
+$('veil').addEventListener('click', e => {
+  if (e.target === $('veil') && !sticky) return shut(); const b = e.target.closest('[data-a]'); if (!b) return; snd.wake(); snd.tick(); const a = b.dataset.a;
+  if (a === 'close') shut(); if (a === 'back') { shut(); undo(+b.dataset.n); } if (a === 'again') { shut(); start(game.n); } if (a === 'next') { shut(); start(game.n + 1); } if (a === 'lvl') { shut(); start(+b.dataset.n); }
+  if (a === 'opt') { const k = b.dataset.k; save[k] = !save[k]; snd.sound.on = save.snd; snd.wake(); keep(); [...game.id].forEach(m => m && kit.look(m, save.sym)); dirty = 3; settings(); }
+});
+$('bLevels').onclick = () => { if (!galton && !game.over) levels(); }; $('bSet').onclick = () => { if (!game.over) settings(); };
+$('bUndo').onclick = () => undo(); $('bHint').onclick = hint; $('bMag').onclick = startMagnet; $('bRay').onclick = ray;
+$('bNew').onclick = () => { if (!game.over) start(game.n); };
+
+/* ---------- Eingabe ---------- */
+const cv = $('view'), rc = new T.Raycaster(), pt = new T.Vector2(), pl = new T.Plane(new T.Vector3(0, 1, 0), 0), hit = new T.Vector3();
+function aim(e) { pt.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); rc.setFromCamera(pt, cam); }
+function at(y) { pl.constant = -y; return rc.ray.intersectPlane(pl, hit) ? hit : null; }
+function pick(e) { // welcher Ring liegt unter dem Finger?
+  aim(e); let best = null, bd = .75;
+  for (let r = game.R - 1; r >= 0; r--) { const p = at((r + 1) * STEP + .15); if (!p) continue; const d = Math.abs(Math.hypot(p.x, p.z) - rad(r)); if (d < bd) { bd = d; best = { r, a: Math.atan2(p.x, p.z) }; if (d < WIDE / 2) break; } }
+  return best;
+}
+cv.addEventListener('pointerdown', e => {
+  snd.wake(); if (galton) { galton.fast = 3; return; } if (busy || !game || game.over || drag) return;
+  const p = pick(e); if (!p) { if (magnet) endMagnet(); return; }
+  if (magnet) { const S = game.S, s = ((Math.round(p.a / TAU * S) % S) + S) % S; magnetTap(p.r * S + s, s); return; }
+  stopPreview(); drag = { id: e.pointerId, r: p.r, a: p.a, off: 0, k: 0 }; glow(p.r); try { cv.setPointerCapture(e.pointerId); } catch { }
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) { if (!drag && !preview && e.pointerType === 'mouse' && game && !busy && !game.over) { const p = pick(e); glow(p ? p.r : -1, .14); cv.style.cursor = p ? 'grab' : ''; } return; }
+  aim(e); const p = at((drag.r + 1) * STEP + .15); if (!p) return; const a = Math.atan2(p.x, p.z); let d = a - drag.a; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; drag.a = a; drag.off += d;
+  const st = TAU / game.S, rust = game.lv.rings[drag.r] === 1; const v = rust ? Math.max(-st, Math.min(st, drag.off)) : drag.off; turnView(drag.r, v); drag.v = v;
+  const k = Math.round(v / st); if (k !== drag.k) { drag.k = k; snd.tick(); try { navigator.vibrate?.(8); } catch { } }
+});
+function drop(e) { if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null; glow(-1); const v = d.v || 0; commit(d.r, e.type === 'pointercancel' ? 0 : Math.round(v / (TAU / game.S)), v); }
+cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
+let kr = 0;
+addEventListener('keydown', e => {
+  if (!$('veil').hidden) { if (e.key === 'Escape' && !sticky) shut(); return; } if (!game || e.ctrlKey || e.metaKey && e.key !== 'z') return;
+  const k = e.key.toLowerCase(); snd.wake();
+  if (k === 'z') return undo(); if (k === 't') return hint(); if (k === 'escape') return endMagnet();
+  if (busy || game.over || !k.startsWith('arrow')) return; e.preventDefault(); if (magnet) endMagnet(); if (preview) { kr = preview.r; stopPreview(); }
+  kr = Math.min(kr, game.R - 1); if (k === 'arrowup') { kr = Math.min(game.R - 1, kr + 1); return glow(kr); } if (k === 'arrowdown') { kr = Math.max(0, kr - 1); return glow(kr); }
+  glow(kr); commit(kr, k === 'arrowright' ? 1 : -1, 0);
+});
+
+/* ---------- Los ---------- */
+resize(); start(save.lvl); $('load').classList.add('off'); requestAnimationFrame(frame);
+// Prüfhilfe: Uhr von Hand weiterstellen
+window.marbleattaq = { get game() { return game; }, get busy() { return busy; }, get galton() { return galton; }, save, start, commit, hint, undo, startMagnet, magnetTap, advance: ms => { manual = true; for (; ms > 0; ms -= 16) advance(16); }, draw() { gl.render(scene, cam); return cv.toDataURL('image/jpeg', .85); }, auto() { manual = false; } };

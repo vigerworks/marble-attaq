@@ -1,0 +1,1 @@
+{ "name": "marble-attaq", "private": true, "type": "module", "scripts": { "levels": "node tools/gen.mjs" } }
