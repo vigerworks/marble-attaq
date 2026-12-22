@@ -69,7 +69,7 @@ function pose(cx, cy, cz, hw, hh, elev, top, bot) {
 }
 function camera() {
   const R = game ? game.lv.R : 4, o = RIN + (R - .5) * WIDE + .85, small = innerHeight < 520;
-  const a = pose(0, R * STEP * .3, 0, o * 1.05, o * .95 + R * STEP * .2, innerHeight > innerWidth ? 1.2 : 1.06, small ? 62 : 72, small ? 70 : 100);
+  const a = pose(0, R * STEP * .3, 0, o * 1.005, o * .95 + R * STEP * .2, innerHeight > innerWidth ? 1.2 : 1.06, small ? 62 : 72, small ? 70 : 100);
   const hh = (B.rows * B.dy + B.deep + 2.9) / 2, b = pose(0, B.y0 + (B.rows * B.dy + 1.6 - B.deep) / 2, 0, B.n * B.dx / 2 + .6, hh, .1, 122, 24);
   const m = view.mix, p = a.p.lerp(b.p, m), g = a.tg.lerp(b.tg, m);
   cam.position.copy(p); cam.lookAt(g); cam.updateMatrixWorld();
@@ -93,8 +93,8 @@ function world(n) {
 let game = null, busy = false, magnet = null, run = 0;
 function level(n) { // ab 101: gespiegelte, umgefärbte Fassungen der schweren Level
   if (n <= LEVELS.length) return LEVELS[n - 1];
-  const l = LEVELS[60 + (n * 17) % 40], S = l.S, mir = n % 2, p = [1, 2, 3, 4, 5, 6]; let q = n * 7919;
-  for (let i = 5; i > 0; i--) { q = (q * 48271) % 2147483647; const j = q % (i + 1);[p[i], p[j]] = [p[j], p[i]]; }
+  const l = LEVELS[60 + (n * 17) % 40], S = l.S, mir = n % 2, p = [1, 2, 3, 4, 5, 6, 7]; let q = n * 7919;
+  for (let i = 6; i > 0; i--) { q = (q * 48271) % 2147483647; const j = q % (i + 1);[p[i], p[j]] = [p[j], p[i]]; }
   const c = l.c.map((v, i) => { const s = i % S, w = l.c[i - s + (mir ? (S - s) % S : s)], f = w & 15; return w ? (f < 9 ? p[f - 1] : f) | (w & ICE) : 0; });
   return { ...l, c, hide: l.hide.map(i => i - i % S + (mir ? (S - i % S) % S : i % S)), sol: l.sol.map(([r, a, b]) => !mir ? [r, a, b] : r < 0 ? [-1, (S - a) % S, (S - b) % S] : [r, -a]) };
 }
@@ -114,6 +114,7 @@ async function start(n) {
   if (boardG) { scene.remove(boardG); boardG = null; }
   const lv = level(n); save.lvl = n; keep();
   game = { n, lv, c: lv.c.slice(), id: [], out: [], moves: 0, hist: [], path: lv.sol.slice(), rings: [], root: new T.Group(), over: false };
+  phase();
   const { R, S, root } = Object.assign(game, { R: lv.R, S: lv.S });
   game.base = kit.base(R); root.add(game.base);
   for (let r = 0; r < R; r++) { const g = kit.ring(r, R, S, lv.rings[r]); game.rings.push(g); root.add(g); }
@@ -141,7 +142,15 @@ function intro(n) {
 }
 
 /* ---------- Züge ---------- */
-const snap = () => ({ c: game.c.slice(), id: game.id.slice(), out: game.out.slice(), col: game.id.map(m => m ? m.userData.f : 0), ice: game.id.map(m => m && m.userData.ice ? 1 : 0), path: game.path, moves: game.moves });
+// Seit dem letzten Abräumen zählt nur, wie weit jeder Ring am Ende verdreht ist.
+// Zurückdrehen und Nachbessern kosten deshalb nichts.
+function phase() { game.ph = { m: game.moves, net: Array(game.lv.R).fill(0), path: game.path }; }
+function twist(r, k) {
+  const t = partner(r), S = game.S, ph = game.ph; if (t && t.g < r) { k *= t.d; r = t.g; }
+  ph.net[r] = (((ph.net[r] + k) % S) + S) % S;
+  game.moves = ph.m + ph.net.reduce((a, n, i) => a + (n ? game.lv.rings[i] === 1 ? Math.min(n, S - n) : 1 : 0), 0);
+}
+const snap = () => ({ c: game.c.slice(), id: game.id.slice(), out: game.out.slice(), col: game.id.map(m => m ? m.userData.f : 0), ice: game.id.map(m => m && m.userData.ice ? 1 : 0), path: game.path, moves: game.moves, ph: { ...game.ph, net: game.ph.net.slice() } });
 const partner = r => { const t = game.lv.rings[r]; return t && t.g !== undefined ? t : null; };
 function turnView(r, a) { // Ring samt Murmeln live um Winkel a drehen
   const S = game.S, one = (q, w) => {
@@ -156,10 +165,11 @@ async function commit(r, k, from) {
   await tw(Math.max(90, Math.min(420, Math.abs(to - from) * 260)), t => turnView(r, from + (to - from) * t), back);
   if (my !== run) return; turnView(r, to); snd.tick();
   const n = ((k % S) + S) % S; if (!n) { turnView(r, 0); busy = false; return; }
-  game.hist.push(snap()); game.moves++;
-  const kk = n > S / 2 ? n - S : n, p0 = game.path && game.path[0];
-  game.path = p0 && p0[0] === r && ((p0[1] - kk) % S === 0) ? game.path.slice(1) : null;
+  game.hist.push(snap()); const was = game.moves; twist(r, k);
+  const kk = n > S / 2 ? n - S : n, p0 = game.path && game.path[0], home = game.ph.net.every(v => !v);
+  game.path = home ? game.ph.path : p0 && p0[0] === r && ((p0[1] - kk) % S === 0) ? game.path.slice(1) : null;
   const log = [], c = act(game.c, game.lv, [r, k], log);
+  if (log.length) phase(); else if (game.moves < was && !save.seen.frei) { save.seen.frei = 1; keep(); toast('Zurückgedreht: Das zählt nicht als Zug.', 3500); }
   spin(game.id, S, r, k); const p = partner(r); if (p) spin(game.id, S, p.g, k * p.d);
   game.rings.forEach(g => g.rotation.y = 0);
   game.c = c; hud(); await play(log, my);
@@ -198,7 +208,7 @@ function reveal() {
 }
 function undo(steps = 1) {
   if (busy || !game || !game.hist.length) return; endMagnet(); stopPreview();
-  let h; while (steps-- && game.hist.length) { h = game.hist.pop(); game.moves = h.moves; }
+  let h; while (steps-- && game.hist.length) { h = game.hist.pop(); game.moves = h.moves; game.ph = h.ph; }
   const was = new Set(game.out); game.c = h.c; game.id = h.id; game.out = h.out; game.path = h.path; busy = true; const my = run;
   const j = h.id.map((m, i) => {
     if (!m) return; const p = m.position.clone(), q = cellPos(i), s = m.scale.x, fly = was.has(m);
@@ -256,7 +266,7 @@ function arm(lift) {
 async function rollDown(i) { // Murmel mit Lücke darunter antippen
   const S = game.S, m = game.id[i], to = m.userData.ice ? i : below(game.c, S, i), my = run;
   if (to === i) return toast(m.userData.ice ? 'Die Murmel ist festgefroren.' : 'Hier ist kein Platz zum Rollen. Zum Drehen den Ring ziehen.', 3000);
-  busy = true; game.hist.push(snap()); game.moves++; const p0 = game.path && game.path[0]; game.path = p0 && p0[0] === -2 && p0[1] === i ? game.path.slice(1) : null;
+  busy = true; game.hist.push(snap()); game.moves++; const p0 = game.path && game.path[0]; game.path = p0 && p0[0] === -2 && p0[1] === i ? game.path.slice(1) : null; phase();
   game.c = game.c.slice(); game.c[to] = game.c[i]; game.c[i] = 0; game.id[to] = m; game.id[i] = null; if (m.userData.hidden) show(m); hud();
   const n = Math.floor(i / S) - Math.floor(to / S), p = m.position.clone(), q = cellPos(to);
   await tw(130 + 110 * n, k => { const x = m.position.x, z = m.position.z; m.position.lerpVectors(p, q, k); m.position.y += Math.abs(Math.sin(k * Math.PI * n)) * .16; roll(m, m.position.x - x, m.position.z - z); }, t => t * t);
@@ -281,6 +291,7 @@ async function magnetTap(cell, slot) {
   magnet = null; mark(null); $('toast').classList.remove('show'); $('bMag').classList.remove('on'); $('bLift').classList.remove('on'); busy = true;
   game.hist.push(snap()); const p0 = game.path && game.path[0];
   if (lift) { game.moves += 2; game.path = p0 && p0[0] < 0 && p0[1] === i && p0[2] === slot ? game.path.slice(1) : null; } else { save.mag--; keep(); game.path = null; }
+  phase();
   game.c = game.c.slice(); game.c[to] = game.c[i] & 15; game.c[i] = 0; game.id[to] = m; game.id[i] = null;
   if (m.userData.ice) { m.remove(m.userData.ice); m.userData.ice = null; } hud();
   const p = m.position.clone(), q = cellPos(to); await tw(420, k => { m.position.lerpVectors(p, q, k); m.position.y += Math.sin(k * Math.PI) * 1.2; });
@@ -293,7 +304,8 @@ function ray() {
 }
 
 /* ---------- Finale am Galtonbrett ---------- */
-const starsFor = () => { const o = game.moves - game.lv.sol.length; return o <= 1 ? 3 : o <= 4 ? 2 : 1; };
+const limits = () => { const p = game.lv.sol.length; return [p + Math.max(2, Math.round(p * .3)), p + Math.max(5, Math.round(p * .9))]; };
+const starsFor = () => { const [a, b] = limits(); return game.moves <= a ? 3 : game.moves <= b ? 2 : 1; };
 async function win(my) {
   game.over = true; busy = true; document.body.classList.add('away'); $('toast').classList.remove('show');
   const st = starsFor(); await pause(750); if (my !== run) return; snd.fanfare();
@@ -333,7 +345,7 @@ function finish(G) {
 let toastT = 0;
 function toast(s, ms = 2600) { const t = $('toast'); t.textContent = s; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
 function hud() {
-  $('lvl').textContent = 'Level ' + game.n; $('mv').textContent = game.moves; $('goal').textContent = '★★★ bis ' + (game.lv.sol.length + 1); $('stat').title = 'Bis dahin gibt es drei Sterne';
+  $('lvl').textContent = 'Level ' + game.n; $('mv').textContent = game.moves; const st = starsFor(); $('goal').textContent = st > 1 ? '★'.repeat(st) + ' bis ' + limits()[3 - st] : '★';
   for (const [b, k] of [['bHint', 'tip'], ['bMag', 'mag'], ['bRay', 'ray']]) $(b).firstElementChild.textContent = save[k];
   $('bRay').hidden = !game.lv.hide.length; $('bUndo').disabled = !game.hist.length;
 }
@@ -347,7 +359,7 @@ function levels() {
 }
 function settings() {
   const o = (k, t) => `<button class="opt" data-a="opt" data-k="${k}" aria-pressed="${save[k]}"><span>${t}</span><span>${save[k] ? 'An' : 'Aus'}</span></button>`;
-  card(`<h2>Marble Attaq</h2><p>Drei gleiche Farben in einer Linie von innen nach außen rollen ab. Eine Murmel mit Lücke darunter rollt beim Antippen hinab (1 Zug). Aus dem äußeren Ring hebst du Murmeln auf eine andere Linie (2 Züge). Der Magnet hebt jede Murmel und zählt nicht als Zug. Am Laptop gehen auch die Pfeiltasten, Z für Zurück, H für Heben und T für Tipp.</p>${o('snd', 'Töne')}${o('sym', 'Symbole auf den Murmeln')}<div class="row"><button class="go" data-a="close">Fertig</button></div>`);
+  card(`<h2>Marble Attaq</h2><p>Drei gleiche Farben in einer Linie von innen nach außen rollen ab. Eine Murmel mit Lücke darunter rollt beim Antippen hinab (1 Zug). Aus dem äußeren Ring hebst du Murmeln auf eine andere Linie (2 Züge). Der Magnet hebt jede Murmel und zählt nicht als Zug. Falscher Ring erwischt? Schieb den Finger vor dem Drehen nach innen oder außen. Zurückdrehen kostet nichts. Am Laptop gehen auch die Pfeiltasten, Z für Zurück, H für Heben und T für Tipp.</p>${o('snd', 'Töne')}${o('sym', 'Symbole auf den Murmeln')}<div class="row"><button class="go" data-a="close">Fertig</button></div>`);
 }
 $('veil').addEventListener('click', e => {
   if (e.target === $('veil') && !sticky) return shut(); const b = e.target.closest('[data-a]'); if (!b) return; snd.wake(); snd.tick(); const a = b.dataset.a;
@@ -360,7 +372,7 @@ $('bNew').onclick = () => { if (!game.over) start(game.n); };
 
 /* ---------- Eingabe ---------- */
 const cv = $('view'), rc = new T.Raycaster(), pt = new T.Vector2(), pl = new T.Plane(new T.Vector3(0, 1, 0), 0), hit = new T.Vector3();
-function aim(e) { pt.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); rc.setFromCamera(pt, cam); }
+function aim(e) { const y = e.clientY - (e.pointerType === 'touch' ? 6 : 0); /* Finger treffen meist etwas zu tief */ pt.set(e.clientX / innerWidth * 2 - 1, 1 - y / innerHeight * 2); rc.setFromCamera(pt, cam); }
 function at(y) { pl.constant = -y; return rc.ray.intersectPlane(pl, hit) ? hit : null; }
 function pick(e) { // welcher Ring liegt unter dem Finger?
   aim(e); let best = null, bd = .75;
@@ -371,17 +383,25 @@ cv.addEventListener('pointerdown', e => {
   snd.wake(); if (galton) { galton.fast = 3; return; } if (busy || !game || game.over || drag) return;
   const p = pick(e); if (!p) { if (magnet) endMagnet(); return; }
   if (magnet) { const S = game.S, s = ((Math.round(p.a / TAU * S) % S) + S) % S; magnetTap(p.r * S + s, s); return; }
-  stopPreview(); drag = { id: e.pointerId, r: p.r, a: p.a, a0: p.a, off: 0, k: 0, far: 0, t: performance.now() }; glow(p.r); try { cv.setPointerCapture(e.pointerId); } catch { }
+  stopPreview(); drag = { id: e.pointerId, r: p.r, a: p.a, a0: p.a, off: 0, k: 0, lock: false, x: e.clientX, y: e.clientY, t: performance.now() }; glow(p.r, .42); try { cv.setPointerCapture(e.pointerId); } catch { }
 });
 cv.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) { if (!drag && !preview && e.pointerType === 'mouse' && game && !busy && !game.over) { const p = pick(e); glow(p ? p.r : -1, .14); cv.style.cursor = p ? 'grab' : ''; } return; }
-  aim(e); const p = at((drag.r + 1) * STEP + .15); if (!p) return; const a = Math.atan2(p.x, p.z); let d = a - drag.a; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; drag.a = a; drag.off += d; drag.far = Math.max(drag.far, Math.abs(drag.off) * rad(drag.r));
+  if (!drag.lock) { // erst Ring wählen: nach innen oder außen schieben wechselt ihn, seitlich dreht
+    const q = pick(e); if (!q) return; const m = Math.hypot(e.clientX - drag.x, e.clientY - drag.y); if (m < 9) return;
+    let w = q.a - drag.a; if (w > Math.PI) w -= TAU; if (w < -Math.PI) w += TAU;
+    const c = at((drag.r + 1) * STEP + .15), quer = Math.abs(w) * rad(drag.r), laengs = c ? Math.abs(Math.hypot(c.x, c.z) - rad(drag.r)) : 0;
+    if (q.r !== drag.r && laengs > quer) { Object.assign(drag, { r: q.r, a: q.a, x: e.clientX, y: e.clientY, moved: true }); glow(q.r, .42); snd.tick(); try { navigator.vibrate?.(5); } catch { } return; }
+    if (quer < laengs * 1.2) return;
+    drag.lock = true; aim(e); const z = at((drag.r + 1) * STEP + .15); if (z) drag.a = Math.atan2(z.x, z.z); return;
+  }
+  aim(e); const p = at((drag.r + 1) * STEP + .15); if (!p) return; const a = Math.atan2(p.x, p.z); let d = a - drag.a; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; drag.a = a; drag.off += d;
   const st = TAU / game.S, rust = game.lv.rings[drag.r] === 1; const v = rust ? Math.max(-st, Math.min(st, drag.off)) : drag.off; turnView(drag.r, v); drag.v = v;
   const k = Math.round(v / st); if (k !== drag.k) { drag.k = k; snd.tick(); try { navigator.vibrate?.(8); } catch { } }
 });
 function drop(e) { if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null; glow(-1); const v = d.v || 0, S = game.S;
-  if (e.type === 'pointerup' && d.far < .3 && performance.now() - d.t < 450) { // Tippen statt Ziehen
-    turnView(d.r, 0); const s = ((Math.round(d.a0 / TAU * S) % S) + S) % S, near = Math.abs(d.a0 - Math.round(d.a0 / TAU * S) * TAU / S) * rad(d.r) < .75;
+  if (!d.lock) { // nicht gedreht: kurzes Tippen oder nur Ring gesucht
+    if (e.type !== 'pointerup' || d.moved || performance.now() - d.t > 450) return; const s = ((Math.round(d.a0 / TAU * S) % S) + S) % S, near = Math.abs(d.a0 - Math.round(d.a0 / TAU * S) * TAU / S) * rad(d.r) < .75;
     if (near && game.id[d.r * S + s]) { if (d.r === 0) magnet = { m: null, lift: true }; else return rollDown(d.r * S + s); magnetTap(s, s).then(() => { if (magnet && !magnet.m) endMagnet(); }); }
     return;
   }

@@ -2,6 +2,8 @@
 
 3D-Sortierspiel im Browser, für Handy und Laptop. Du drehst die Ringe eines Holzturms, bis drei gleichfarbige Murmeln in einer Linie von innen nach außen liegen. Dann rollen sie ab. Jedes Level ist allein durch Drehen lösbar. Wer sich verbaut, kann Murmeln anheben oder hinabrollen lassen, deshalb gibt es keine Sackgassen. Ist der Turm leer, prasseln alle Murmeln durch ein Galtonbrett und bringen Punkte für Joker.
 
+Gezählt wird nur, wie weit ein Ring seit dem letzten Abräumen am Ende verdreht ist. Zurückdrehen kostet also nichts.
+
 ## Starten
 
 Kein Build nötig. Ein einfacher Webserver genügt, weil der Browser Module nicht direkt aus Dateien lädt:
@@ -27,7 +29,7 @@ Das Spiel ist eine installierbare Web-App. In GitHub unter Settings → Pages de
 | `three.module.min.js` | three.js r186 (MIT), auf die genutzten Teile gekürzt |
 | `manifest.webmanifest`, `sw.js`, `icons/` | App-Beschreibung, Offline-Speicher, Symbole |
 | `fonts/` | Lilita One und Nunito (Open Font License) |
-| `tools/gen.mjs` | Levelgenerator: `npm run levels`, dauert rund 1 Minute |
+| `tools/gen.mjs` | Levelgenerator: `npm run levels`, dauert rund 3 Minuten |
 | `tools/pruefen.mjs` | Spielt planlos an und prüft, dass jedes Level lösbar bleibt |
 | `tools/brett.mjs` | Prüft Verteilung und Kollisionen am Galtonbrett |
 

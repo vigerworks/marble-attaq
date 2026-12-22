@@ -8,11 +8,14 @@ function spec(n){
  if(n===1)[R,S,G,C]=[3,4,3,2];
  else if(n<=4)[R,S,G,C]=[3,4,4,3];
  else if(n<=9)[R,S,G,C]=[4,5,5,4];
- else if(n<=16)[R,S,G,C]=[5,6,6,4+(n>12)];
- else if(n<=30)[R,S,G,C]=[6,4,n<23?5:6,n<23?4:5];
- else if(n<=50)[R,S,G,C]=[6,5,n<41?6:7,5];
- else if(n<=70)[R,S,G,C]=[6,5,8,n<61?5:6];
- else [R,S,G,C]=[6,6,n<86?9:10,6];
+ else if(n<=10)[R,S,G,C]=[5,6,6,4];
+ else if(n<=14)[R,S,G,C]=[6,4,5,4];
+ else if(n<=22)[R,S,G,C]=[6,4,6,5];
+ else if(n<=32)[R,S,G,C]=[6,5,7,5+(n>27)];
+ else if(n<=45)[R,S,G,C]=[6,5,8,6];
+ else if(n<=60)[R,S,G,C]=[6,6,9,6];
+ else if(n<=80)[R,S,G,C]=[6,6,10,7];
+ else [R,S,G,C]=[6,6,11,7];
  const rest=n>5&&n%5===1;
  const f={rust:0,ice:0,wild:0,hide:0,gear:0};
  if(n>=11&&(n<=13||n%4===0))f.rust=1;
@@ -48,7 +51,7 @@ const make=q=>{
   if(q.rust){const o=rings.map((x,i)=>x?-1:i).filter(i=>i>=0);rings[o[ri(o.length)]]=1}
   const lv={R,S,rings};
   const c=build(R,S,G,C);if(!c)return null;
-  if(q.wild){const f=shuf([1,2,3,4,5,6].slice(0,C)).slice(0,q.wild);for(const x of f){const o=[];c.forEach((v,i)=>v===x&&o.push(i));c[o[ri(o.length)]]=WILD}}
+  if(q.wild){const f=shuf([1,2,3,4,5,6,7].slice(0,C)).slice(0,q.wild);for(const x of f){const o=[];c.forEach((v,i)=>v===x&&o.push(i));c[o[ri(o.length)]]=WILD}}
   if(q.ice){const o=[];c.forEach((v,i)=>i>=S&&i<(R-1)*S&&v&&v!==WILD&&o.push(i));shuf(o);for(let i=0;i<q.ice;i++)c[o[i]]|=ICE}
   const b=c.join();settle(c,R,S);if(b!==c.join())return null;
   let hide=[];if(q.hide){const o=[];c.forEach((v,i)=>i>=S&&v&&v!==WILD&&!(v&ICE)&&o.push(i));hide=shuf(o).slice(0,q.hide)}
@@ -56,13 +59,13 @@ const make=q=>{
 };
 const leicht=[];const out=[],T=Date.now();
 for(let n=1;n<=100;n++){
- const q=spec(n),want=n===1?2:2.6+13*Math.pow(n/100,.8)+(q.rest?-1.2:q.hard?1.2:0);
+ const q=spec(n),want=n===1?2:2.6+13*Math.pow(n/100,.8)+(q.rest?-1.2:q.hard?1.2:0),ziel=n<=10?want:6.5+12*Math.pow((n-10)/90,.65)+(q.rest?-2:q.hard?1:0);
  let best=null,bd=99,t=0;
- while(t++<(n<20?150:best?40:1500)&&bd>.4){
+ while(t++<(n<20?150:best?(n>60?260:80):1500)&&bd>.4){
   const x=make(q);if(!x)continue;const l={R:q.R,S:q.S,rings:x.rings,c:x.c,hide:x.hide};
   const sol=solve(l.c,l,n<20?200:120,24,false);if(!sol||sol.length<2)continue;
   if((q.gear||q.rust)&&(n<15||n>50&&n<54)&&!sol.some(m=>x.rings[m[0]]))continue;
-  const e=naive(l),d=Math.abs(sol.length+5*(1-e)-want);if(d<bd){bd=d;l.sol=sol;best=l;best.e=e}
+  const e=naive(l),d=Math.abs(sol.length+5*(1-e)-ziel);if(d<bd){bd=d;l.sol=sol;best=l;best.e=e}
  }
  if(!best){console.log('nichts',n);process.exit(1)}
  const s2=solve(best.c,best,500,best.sol.length,false);if(s2&&s2.length<best.sol.length)best.sol=s2;

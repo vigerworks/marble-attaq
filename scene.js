@@ -107,7 +107,7 @@ export function makeKit(renderer) {
       for (let i = 0; i < n; i++) { const w = i / n * Math.PI * 2; o.position.set(Math.sin(w) * (b + .02), -h * .55, Math.cos(w) * (b + .02)); o.rotation.y = w; o.updateMatrix(); t.setMatrixAt(i, o.matrix); }
       t.castShadow = true; g.add(t);
     }
-    const glow = new T.Mesh(new T.RingGeometry(a, b, 72), new T.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0, depthWrite: false }));
+    const glow = new T.Mesh(new T.RingGeometry(a, b, 72), new T.MeshBasicMaterial({ color: '#12cfff', transparent: true, opacity: 0, depthWrite: false }));
     glow.rotation.x = -Math.PI / 2; glow.position.y = .012; g.add(glow);
     g.position.y = (r + 1) * h; g.userData = { c, glow, type }; return g;
   }
