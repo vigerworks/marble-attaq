@@ -9,7 +9,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* ---------- Spielstand ---------- */
 const KEY = 'marble-attaq-1';
-const save = { lvl: 1, best: 0, stars: {}, pts: 0, won: 0, tip: 5, mag: 2, ray: 2, snd: true, sym: false, seen: {} };
+const save = { lvl: 1, best: 0, stars: {}, pts: 0, won: 0, tip: 5, mag: 2, ray: 2, snd: true, sym: false, bar: false, lens: false, seen: {} };
 try { Object.assign(save, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { }
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { } };
 snd.sound.on = save.snd;
@@ -34,7 +34,7 @@ floor.rotation.x = -Math.PI / 2; floor.position.y = -.66; floor.receiveShadow = 
 let boardG = null;
 
 /* ---------- Tweens und Bild ---------- */
-let tweens = [], dirty = 3, drag = null, preview = null, galton = null, clock = 0;
+let tweens = [], dirty = 3, drag = null, preview = null, pend = null, galton = null, clock = 0;
 const eio = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2, eo = t => 1 - Math.pow(1 - t, 3);
 const back = t => 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2);
 const tw = (ms, fn, ease = eio, wait = 0) => new Promise(ok => tweens.push({ t: -wait, ms: calm ? ms * .4 : ms, fn, ease, ok }));
@@ -47,15 +47,16 @@ function advance(ms) {
     const k = Math.min(1, w.t / w.ms); w.fn(w.ease(k)); if (k < 1) tweens.push(w); else w.ok();
   }
   if (preview) showPreview(ms);
+  if (pend) stepPend(ms);
   if (galton) stepGalton(ms);
 }
 let prev = 0, manual = !!window.handbetrieb;
 function frame(t) {
   requestAnimationFrame(frame);
   const ms = Math.min(50, t - prev); prev = t; if (manual) return;
-  const busy = tweens.length || drag || preview || galton;
+  const busy = tweens.length || pend || drag || preview || galton;
   if (busy) dirty = 3; advance(ms);
-  if (dirty > 0) { dirty--; gl.render(scene, cam); }
+  if (dirty > 0) { dirty--; gl.render(scene, cam); if (lens) drawLens(); }
 }
 
 /* ---------- Kamera ---------- */
@@ -69,7 +70,7 @@ function pose(cx, cy, cz, hw, hh, elev, top, bot) {
 }
 function camera() {
   const R = game ? game.lv.R : 4, o = RIN + (R - .5) * WIDE + .85, small = innerHeight < 520;
-  const a = pose(0, R * STEP * .3, 0, o * 1.005, o * .95 + R * STEP * .2, innerHeight > innerWidth ? 1.2 : 1.06, small ? 62 : 72, small ? 70 : 100);
+  const a = pose(0, R * STEP * .3, 0, o * 1.005, o * .95 + R * STEP * .2, innerHeight > innerWidth ? 1.2 : 1.06, small ? 62 : 72, (small ? 70 : 100) + (save.bar ? small ? 50 : 74 : 0));
   const hh = (B.rows * B.dy + B.deep + 2.9) / 2, b = pose(0, B.y0 + (B.rows * B.dy + 1.6 - B.deep) / 2, 0, B.n * B.dx / 2 + .6, hh, .1, 122, 24);
   const m = view.mix, p = a.p.lerp(b.p, m), g = a.tg.lerp(b.tg, m);
   cam.position.copy(p); cam.lookAt(g); cam.updateMatrixWorld();
@@ -90,6 +91,7 @@ function world(n) {
 }
 
 /* ---------- Level ---------- */
+let kr = 0; // gewählter Ring für Knöpfe und Tasten
 let game = null, busy = false, magnet = null, run = 0;
 function level(n) { // ab 101: gespiegelte, umgefärbte Fassungen der schweren Level
   if (n <= LEVELS.length) return LEVELS[n - 1];
@@ -110,7 +112,7 @@ function clear() {
   scene.remove(game.root); game.root.traverse(o => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && o.geometry.type !== 'SphereGeometry' && o.geometry.type !== 'IcosahedronGeometry' && !o.isSprite) o.geometry.dispose(); });
 }
 async function start(n) {
-  const my = ++run; tweens = []; galton = preview = drag = null; endMagnet(); clear(); view.mix = 0; $('score').hidden = true; document.body.classList.remove('away');
+  const my = ++run; tweens = []; galton = preview = drag = null; setLens(null); pend = null; endMagnet(); clear(); view.mix = 0; $('score').hidden = true; document.body.classList.remove('away');
   if (boardG) { scene.remove(boardG); boardG = null; }
   const lv = level(n); save.lvl = n; keep();
   game = { n, lv, c: lv.c.slice(), id: [], out: [], moves: 0, hist: [], path: lv.sol.slice(), rings: [], root: new T.Group(), over: false };
@@ -120,7 +122,7 @@ async function start(n) {
   for (let r = 0; r < R; r++) { const g = kit.ring(r, R, S, lv.rings[r]); game.rings.push(g); root.add(g); }
   root.add(kit.knob(R));
   game.id = lv.c.map((v, i) => { if (!v) return null; const m = kit.marble(v, save.sym); if (lv.hide.includes(i)) { m.userData.hidden = true; kit.look(m, save.sym); } root.add(m); return m; });
-  scene.add(root); world(n); camera(); hud(); busy = true;
+  scene.add(root); world(n); camera(); hud(); layout(); busy = true;
   game.rings.forEach((g, r) => { const y = g.position.y; tw(520, k => { g.position.y = y + (1 - k) * 5; g.rotation.y = (1 - k) * (r % 2 ? 1.6 : -1.6); g.scale.setScalar(.6 + .4 * k); }, eo, r * 60); g.position.y = y + 5; g.scale.setScalar(.6); });
   const last = game.id.map((m, i) => { if (!m) return; const p = cellPos(i); m.position.set(p.x, 14, p.z); m.visible = false; return tw(420, k => { m.visible = true; m.position.y = p.y + (1 - k) * 9; }, t => { const q = t * 1.35; return q < 1 ? q * q : 1 - .12 * Math.sin((q - 1) / .35 * Math.PI); }, 380 + (i % S) * 45 + Math.floor(i / S) * 35); });
   await Promise.all(last.filter(Boolean)); if (my !== run) return; snd.clack(); busy = false; intro(n);
@@ -207,6 +209,7 @@ function reveal() {
   game.id.forEach((m, i) => { if (m && m.userData.hidden && (f(i - S) === m.userData.f || f(i + S) === m.userData.f)) show(m); });
 }
 function undo(steps = 1) {
+  if (pend) return stopPreview(); // noch nicht gewertete Drehung verwerfen
   if (busy || !game || !game.hist.length) return; endMagnet(); stopPreview();
   let h; while (steps-- && game.hist.length) { h = game.hist.pop(); game.moves = h.moves; game.ph = h.ph; }
   const was = new Set(game.out); game.c = h.c; game.id = h.id; game.out = h.out; game.path = h.path; busy = true; const my = run;
@@ -222,14 +225,17 @@ function undo(steps = 1) {
 }
 
 /* ---------- Hilfen ---------- */
-function stopPreview() { if (!preview) return; const p = preview; preview = null; if (p.m) { p.m.position.copy(p.a); mark(null); } else turnView(p.r, 0); glow(-1); }
+function stopPreview() { if (pend) { const r = pend.r; pend = null; turnView(r, 0); } if (!preview) return; const p = preview; preview = null; if (p.m) { p.m.position.copy(p.a); mark(null); } else turnView(p.r, 0); glow(-1); }
 function showPreview(ms) { // Ring macht den Zug vor, bis der Spieler zugreift
   const p = preview; p.t += ms; const c = p.t % 2100, k = c < 900 ? eio(c / 900) : c < 1450 ? 1 : c < 1800 ? 1 - eio((c - 1450) / 350) : 0;
   if (p.m) { p.m.position.lerpVectors(p.a, p.b, k); p.m.position.y += Math.sin(k * Math.PI) * 1.5; return; }
   turnView(p.r, p.k * TAU / game.S * k); glow(p.r, .3 + .2 * Math.sin(p.t / 180));
 }
-function glow(r, o = .28) { const p = r >= 0 && partner(r); game.rings.forEach((g, i) => g.userData.glow.material.opacity = i === r ? o : p && p.g === i ? o * .7 : 0); dirty = 3; }
+function glow(r, o = .28) {
+  if (save.bar) { if (r < 0 && !game.over) { r = kr = Math.min(kr, game.R - 1); o = .34; } else if (r >= 0 && o > .2) kr = r; bar(); }
+  const p = r >= 0 && partner(r); game.rings.forEach((g, i) => g.userData.glow.material.opacity = i === r ? o : p && p.g === i ? o * .7 : 0); dirty = 3; }
 function hint() {
+  if (pend) stopPreview();
   if (busy || preview || game.over) return; endMagnet();
   if (save.tip < 1) return toast('Keine Tipps mehr. Neue gibt es am Galtonbrett.');
   busy = true; const my = run; toast('Ich schaue …', 900);
@@ -359,16 +365,50 @@ function levels() {
 }
 function settings() {
   const o = (k, t) => `<button class="opt" data-a="opt" data-k="${k}" aria-pressed="${save[k]}"><span>${t}</span><span>${save[k] ? 'An' : 'Aus'}</span></button>`;
-  card(`<h2>Marble Attaq</h2><p>Drei gleiche Farben in einer Linie von innen nach außen rollen ab. Eine Murmel mit Lücke darunter rollt beim Antippen hinab (1 Zug). Aus dem äußeren Ring hebst du Murmeln auf eine andere Linie (2 Züge). Der Magnet hebt jede Murmel und zählt nicht als Zug. Falscher Ring erwischt? Schieb den Finger vor dem Drehen nach innen oder außen. Zurückdrehen kostet nichts. Am Laptop gehen auch die Pfeiltasten, Z für Zurück, H für Heben und T für Tipp.</p>${o('snd', 'Töne')}${o('sym', 'Symbole auf den Murmeln')}<div class="row"><button class="go" data-a="close">Fertig</button></div>`);
+  card(`<h2>Marble Attaq</h2><p>Drei gleiche Farben in einer Linie von innen nach außen rollen ab. Eine Murmel mit Lücke darunter rollt beim Antippen hinab (1 Zug). Aus dem äußeren Ring hebst du Murmeln auf eine andere Linie (2 Züge). Der Magnet hebt jede Murmel und zählt nicht als Zug. Falscher Ring erwischt? Schieb den Finger vor dem Drehen nach innen oder außen. Zurückdrehen kostet nichts. Am Laptop gehen auch die Pfeiltasten, Z für Zurück, H für Heben und T für Tipp.</p>${o('bar', 'Dreh-Knöpfe unter dem Turm')}${o('lens', 'Lupe über dem Finger')}${o('snd', 'Töne')}${o('sym', 'Symbole auf den Murmeln')}<div class="row"><button class="go" data-a="close">Fertig</button></div>`);
 }
 $('veil').addEventListener('click', e => {
   if (e.target === $('veil') && !sticky) return shut(); const b = e.target.closest('[data-a]'); if (!b) return; snd.wake(); snd.tick(); const a = b.dataset.a;
   if (a === 'close') shut(); if (a === 'back') { shut(); undo(+b.dataset.n); } if (a === 'again') { shut(); start(game.n); } if (a === 'next') { shut(); start(game.n + 1); } if (a === 'lvl') { shut(); start(+b.dataset.n); }
-  if (a === 'opt') { const k = b.dataset.k; save[k] = !save[k]; snd.sound.on = save.snd; snd.wake(); keep(); [...game.id].forEach(m => m && kit.look(m, save.sym)); dirty = 3; settings(); }
+  if (a === 'opt') { const k = b.dataset.k; save[k] = !save[k]; snd.sound.on = save.snd; snd.wake(); keep(); if (k === 'bar') layout(); [...game.id].forEach(m => m && kit.look(m, save.sym)); dirty = 3; settings(); }
 });
 $('bLevels').onclick = () => { if (!galton && !game.over) levels(); }; $('bSet').onclick = () => { if (!game.over) settings(); };
 $('bUndo').onclick = () => undo(); $('bHint').onclick = hint; $('bMag').onclick = () => arm(false); $('bLift').onclick = () => arm(true); $('bRay').onclick = ray;
 $('bNew').onclick = () => { if (!game.over) start(game.n); };
+
+/* ---------- Dreh-Knöpfe und Lupe (beides abschaltbar) ---------- */
+function layout() { document.body.classList.toggle('knobs', save.bar); $('bar').hidden = !save.bar; camera(); glow(-1); }
+let barKey = '';
+function bar() { // Ring 1 ist der innerste
+  const k = game.R + '-' + kr; if (k === barKey) return; barKey = k;
+  $('rings').innerHTML = Array.from({ length: game.R }, (_, i) => `<button data-r="${game.R - 1 - i}" aria-label="Ring ${i + 1} von innen" aria-pressed="${game.R - 1 - i === kr}">${i + 1}</button>`).join('');
+}
+// Knöpfe und Pfeiltasten drehen erst nur vor. Gewertet wird nach kurzer Ruhe,
+// damit der Ring wie beim Ziehen über andere Farben hinweglaufen kann.
+function turnBy(k) {
+  snd.wake(); if (busy || !game || game.over || galton) return; if (magnet) endMagnet(); if (preview) stopPreview();
+  if (pend && pend.r !== kr) return flush();
+  pend ??= { r: kr, k: 0, a: 0, t: 0 }; pend.k += k; pend.t = 0; if (game.lv.rings[kr] === 1) pend.k = Math.max(-1, Math.min(1, pend.k)); snd.tick();
+}
+function flush() { if (!pend) return; const p = pend; pend = null; commit(p.r, p.k, p.a); }
+function stepPend(ms) {
+  const p = pend, z = p.k * TAU / game.S; p.a += (z - p.a) * Math.min(1, ms / 70); p.t += ms; turnView(p.r, p.a); if (p.t > 550) flush();
+}
+$('rings').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b || game.over) return; snd.wake(); snd.tick(); if (pend) flush(); else if (!busy) stopPreview(); if (magnet) endMagnet(); kr = +b.dataset.r; glow(kr, .34); });
+$('bL').onclick = () => turnBy(1); $('bR').onclick = () => turnBy(-1);
+let lens = null; const lc = $('lens'), lx = lc.getContext('2d');
+function setLens(e) {
+  if (!e || !save.lens) { if (lens) { lens = null; lc.hidden = true; } return; }
+  lens = { x: e.clientX, y: e.clientY - (e.pointerType === 'touch' ? 6 : 0) }; lc.hidden = false; dirty = 3;
+  const w = 150, up = lens.y - w - 48, side = up < 8; // oben kein Platz: neben den Finger
+  const x = side ? lens.x + (lens.x > innerWidth / 2 ? -w - 48 : 48) : lens.x - w / 2;
+  lc.style.transform = `translate(${Math.max(6, Math.min(innerWidth - w - 6, x))}px,${side ? Math.max(8, lens.y - w / 2) : up}px)`;
+}
+function drawLens() {
+  const q = cv.width / innerWidth, d = 150 / 2.1 * q, n = lc.width; lx.clearRect(0, 0, n, n); lx.fillStyle = WORLDS[Math.floor((game.n - 1) / 10) % WORLDS.length]; lx.fillRect(0, 0, n, n);
+  lx.drawImage(cv, lens.x * q - d / 2, lens.y * q - d / 2, d, d, 0, 0, n, n);
+  lx.strokeStyle = '#fff'; lx.lineWidth = 4; lx.beginPath(); lx.arc(n / 2, n / 2, 9, 0, 7); lx.stroke();
+}
 
 /* ---------- Eingabe ---------- */
 const cv = $('view'), rc = new T.Raycaster(), pt = new T.Vector2(), pl = new T.Plane(new T.Vector3(0, 1, 0), 0), hit = new T.Vector3();
@@ -381,12 +421,14 @@ function pick(e) { // welcher Ring liegt unter dem Finger?
 }
 cv.addEventListener('pointerdown', e => {
   snd.wake(); if (galton) { galton.fast = 3; return; } if (busy || !game || game.over || drag) return;
+  if (pend) return flush();
   const p = pick(e); if (!p) { if (magnet) endMagnet(); return; }
   if (magnet) { const S = game.S, s = ((Math.round(p.a / TAU * S) % S) + S) % S; magnetTap(p.r * S + s, s); return; }
-  stopPreview(); drag = { id: e.pointerId, r: p.r, a: p.a, a0: p.a, off: 0, k: 0, lock: false, x: e.clientX, y: e.clientY, t: performance.now() }; glow(p.r, .42); try { cv.setPointerCapture(e.pointerId); } catch { }
+  stopPreview(); drag = { id: e.pointerId, r: p.r, a: p.a, a0: p.a, off: 0, k: 0, lock: false, x: e.clientX, y: e.clientY, t: performance.now() }; glow(p.r, .42); setLens(e); try { cv.setPointerCapture(e.pointerId); } catch { }
 });
 cv.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) { if (!drag && !preview && e.pointerType === 'mouse' && game && !busy && !game.over) { const p = pick(e); glow(p ? p.r : -1, .14); cv.style.cursor = p ? 'grab' : ''; } return; }
+  setLens(e);
   if (!drag.lock) { // erst Ring wählen: nach innen oder außen schieben wechselt ihn, seitlich dreht
     const q = pick(e); if (!q) return; const m = Math.hypot(e.clientX - drag.x, e.clientY - drag.y); if (m < 9) return;
     let w = q.a - drag.a; if (w > Math.PI) w -= TAU; if (w < -Math.PI) w += TAU;
@@ -399,7 +441,7 @@ cv.addEventListener('pointermove', e => {
   const st = TAU / game.S, rust = game.lv.rings[drag.r] === 1; const v = rust ? Math.max(-st, Math.min(st, drag.off)) : drag.off; turnView(drag.r, v); drag.v = v;
   const k = Math.round(v / st); if (k !== drag.k) { drag.k = k; snd.tick(); try { navigator.vibrate?.(8); } catch { } }
 });
-function drop(e) { if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null; glow(-1); const v = d.v || 0, S = game.S;
+function drop(e) { if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null; setLens(null); kr = d.r; glow(-1); const v = d.v || 0, S = game.S;
   if (!d.lock) { // nicht gedreht: kurzes Tippen oder nur Ring gesucht
     if (e.type !== 'pointerup' || d.moved || performance.now() - d.t > 450) return; const s = ((Math.round(d.a0 / TAU * S) % S) + S) % S, near = Math.abs(d.a0 - Math.round(d.a0 / TAU * S) * TAU / S) * rad(d.r) < .75;
     if (near && game.id[d.r * S + s]) { if (d.r === 0) magnet = { m: null, lift: true }; else return rollDown(d.r * S + s); magnetTap(s, s).then(() => { if (magnet && !magnet.m) endMagnet(); }); }
@@ -407,17 +449,16 @@ function drop(e) { if (!drag || e.pointerId !== drag.id) return; const d = drag;
   }
   commit(d.r, e.type === 'pointercancel' ? 0 : Math.round(v / (TAU / game.S)), v); }
 cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
-let kr = 0;
 addEventListener('keydown', e => {
   if (!$('veil').hidden) { if (e.key === 'Escape' && !sticky) shut(); return; } if (!game || e.ctrlKey || e.metaKey && e.key !== 'z') return;
   const k = e.key.toLowerCase(); snd.wake();
   if (k === 'z') return undo(); if (k === 't') return hint(); if (k === 'h') return arm(true); if (k === 'escape') return endMagnet();
   if (busy || game.over || !k.startsWith('arrow')) return; e.preventDefault(); if (magnet) endMagnet(); if (preview) { kr = preview.r; stopPreview(); }
-  kr = Math.min(kr, game.R - 1); if (k === 'arrowup') { kr = Math.min(game.R - 1, kr + 1); return glow(kr); } if (k === 'arrowdown') { kr = Math.max(0, kr - 1); return glow(kr); }
-  glow(kr); commit(kr, k === 'arrowright' ? 1 : -1, 0);
+  kr = Math.min(kr, game.R - 1); if (pend && k !== 'arrowleft' && k !== 'arrowright') return flush(); if (k === 'arrowup') { kr = Math.min(game.R - 1, kr + 1); return glow(kr); } if (k === 'arrowdown') { kr = Math.max(0, kr - 1); return glow(kr); }
+  glow(kr); turnBy(k === 'arrowright' ? 1 : -1);
 });
 
 /* ---------- Los ---------- */
 resize(); start(save.lvl); $('load').classList.add('off'); requestAnimationFrame(frame);
 // Prüfhilfe: Uhr von Hand weiterstellen
-window.marbleattaq = { get game() { return game; }, get busy() { return busy; }, get galton() { return galton; }, save, start, commit, hint, stop: stopPreview, undo, arm, magnetTap, rollDown, advance: ms => { manual = true; for (; ms > 0; ms -= 16) advance(16); }, draw() { gl.render(scene, cam); return cv.toDataURL('image/jpeg', .85); }, auto() { manual = false; } };
+window.marbleattaq = { get game() { return game; }, get busy() { return busy; }, get galton() { return galton; }, save, start, commit, hint, stop: stopPreview, undo, arm, magnetTap, rollDown, turnBy, advance: ms => { manual = true; for (; ms > 0; ms -= 16) advance(16); }, draw() { gl.render(scene, cam); if (lens) drawLens(); return cv.toDataURL('image/jpeg', .85); }, auto() { manual = false; } };

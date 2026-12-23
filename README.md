@@ -4,6 +4,8 @@
 
 Gezählt wird nur, wie weit ein Ring seit dem letzten Abräumen am Ende verdreht ist. Zurückdrehen kostet also nichts.
 
+In den Einstellungen lassen sich Dreh-Knöpfe unter dem Turm und eine Lupe über dem Finger zuschalten.
+
 ## Starten
 
 Kein Build nötig. Ein einfacher Webserver genügt, weil der Browser Module nicht direkt aus Dateien lädt:
