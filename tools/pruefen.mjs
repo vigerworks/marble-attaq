@@ -10,7 +10,7 @@ for (const [i, l] of LEVELS.entries()) for (let g = 0; g < 12; g++) {
     for (let s = 0; s < l.S; s++) if (c[s] && !(c[s] & ICE)) { const t = Math.floor(Math.random() * l.S); if (landing(c, l.R, l.S, t, s) >= l.S) m.push([-1, s, t]); }
     c = act(c, l, m[Math.floor(Math.random() * m.length)]);
   }
-  const t0 = performance.now(), sol = solve(c, l, 70, 40); zeit = Math.max(zeit, performance.now() - t0); geprüft++;
+  const t0 = performance.now(), sol = solve(c, l, 70, 40) || solve(c, l, 260, 40); zeit = Math.max(zeit, performance.now() - t0); geprüft++;
   if (!sol) { fest++; console.log('Level', i + 1, 'festgefahren', c.join()); } else max = Math.max(max, sol.length);
 }
 console.log({ geprüft, fest, 'längster Restweg': max, 'langsamste Suche ms': Math.round(zeit) });

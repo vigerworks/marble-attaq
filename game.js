@@ -1,5 +1,5 @@
-import { T, makeKit, STEP, WIDE, RIN, BALL, WORLDS } from './scene.js';
-import { act, below, landing, settle, spin, solve, solved, ICE, WILD } from './core.js';
+import { T, makeKit, COLORS, NAMES, STEP, WIDE, RIN, BALL, WORLDS } from './scene.js';
+import { act, auto, below, blocked, turn, landing, settle, spin, solve, solved, ICE, WILD } from './core.js';
 import { LEVELS } from './levels.js';
 import { B, entry, make, step, done } from './galton.js';
 import * as snd from './sound.js';
@@ -98,7 +98,8 @@ function level(n) { // ab 101: gespiegelte, umgefärbte Fassungen der schweren L
   const l = LEVELS[60 + (n * 17) % 40], S = l.S, mir = n % 2, p = [1, 2, 3, 4, 5, 6, 7]; let q = n * 7919;
   for (let i = 6; i > 0; i--) { q = (q * 48271) % 2147483647; const j = q % (i + 1);[p[i], p[j]] = [p[j], p[i]]; }
   const c = l.c.map((v, i) => { const s = i % S, w = l.c[i - s + (mir ? (S - s) % S : s)], f = w & 15; return w ? (f < 9 ? p[f - 1] : f) | (w & ICE) : 0; });
-  return { ...l, c, hide: l.hide.map(i => i - i % S + (mir ? (S - i % S) % S : i % S)), sol: l.sol.map(([r, a, b]) => !mir ? [r, a, b] : r < 0 ? [-1, (S - a) % S, (S - b) % S] : [r, -a]) };
+  const rings = mir ? l.rings.map(t => t && t.auto ? { auto: -t.auto } : t) : l.rings, goal = l.goal && { ...l.goal, f: p[l.goal.f - 1] };
+  return { ...l, c, rings, goal, hide: l.hide.map(i => i - i % S + (mir ? (S - i % S) % S : i % S)), sol: l.sol.map(([r, a, b]) => !mir ? [r, a, b] : r < 0 ? [-1, (S - a) % S, (S - b) % S] : [r, -a]) };
 }
 const rad = r => RIN + (game.lv.R - 1 - r) * WIDE;
 const yOf = r => (r + 1) * STEP + BALL - .1;
@@ -138,9 +139,20 @@ const NEWS = {
   41: ['Verdeckte Murmeln', 'Graue Murmeln zeigen ihre Farbe erst, wenn sie rollen oder neben ihrer eigenen Farbe in der Linie liegen. Der Röntgenblick deckt alle sofort auf.'],
   51: ['Zahnräder', 'Die beiden Messingringe greifen ineinander: Drehst du einen, dreht der andere gegenläufig mit.']
 };
+const BOSSES = ['Der Dickkopf', 'Der Querulant', 'Der Kreisel', 'Der Krebs', 'Der Springer', 'Der Nachtwächter', 'Der Mahlstrom', 'Der Rückwärtsgang', 'Die Zwillinge', 'Der Großmeister'];
+const bossName = n => BOSSES[(Math.ceil(n / 10) - 1) % BOSSES.length];
 function intro(n) {
+  const lv = game.lv, go = '<div class="row"><button class="go" data-a="close">Los geht’s</button></div>';
+  if (lv.boss) {
+    if (save.seen['boss' + n]) return; save.seen['boss' + n] = 1; keep(); const a = lv.rings.filter(t => t && t.auto), two = a.length > 1, w = Math.abs(a[0].auto) > 1 ? 'zwei Felder' : 'ein Feld';
+    return card(`<h2>${bossName(n)}</h2><p>${two ? `Die schwarzen Ringe lassen sich nicht greifen. Nach jedem deiner Züge springen sie ${w} weiter, und zwar gegeneinander.` : `Der schwarze Ring lässt sich nicht greifen. Nach jedem deiner Züge springt er ${w} weiter.`} Die goldenen Pfeile zeigen, wohin.</p>${lv.goal ? `<p>Außerdem: ${NAMES[lv.goal.f]} rollt erst ganz zum Schluss.</p>` : ''}${save.stars[n] ? '' : '<p>Als Beute gibt es einen Magneten extra.</p>'}${go}`);
+  }
+  if (lv.goal && !save.seen[lv.goal.last ? 'zuletzt' : 'zuerst']) {
+    save.seen[lv.goal.last ? 'zuletzt' : 'zuerst'] = 1; keep(); const f = NAMES[lv.goal.f];
+    return card(lv.goal.last ? `<h2>${f} zuletzt</h2><p>In diesem Turm rollt ${f} erst, wenn alle anderen Farben weg sind. Ein fertiger Dreier in ${f} bleibt so lange liegen und versperrt seine Linie.</p>${go}` : `<h2>${f} zuerst</h2><p>In diesem Turm muss ${f} komplett weg, bevor andere Farben rollen. Fertige Dreier warten so lange und rollen danach von selbst ab.</p>${go}`);
+  }
   const k = n === 2 || n === 8 ? 'neu' + n : n; if (!NEWS[n] || save.seen[k]) return; save.seen[k] = 1; keep();
-  card(`<h2>${NEWS[n][0]}</h2><p>${NEWS[n][1]}</p><div class="row"><button class="go" data-a="close">Los geht’s</button></div>`);
+  card(`<h2>${NEWS[n][0]}</h2><p>${NEWS[n][1]}</p>${go}`);
 }
 
 /* ---------- Züge ---------- */
@@ -165,8 +177,9 @@ async function commit(r, k, from) {
   const S = game.S, my = run; stopPreview(); busy = true;
   const to = k * TAU / S;
   await tw(Math.max(90, Math.min(420, Math.abs(to - from) * 260)), t => turnView(r, from + (to - from) * t), back);
-  if (my !== run) return; turnView(r, to); snd.tick();
+  if (my !== run) return; turnView(r, to); snd.tick(); const L = game.last;
   const n = ((k % S) + S) % S; if (!n) { turnView(r, 0); busy = false; return; }
+  if (game.lv.boss) return bossTurn(r, n, L);
   game.hist.push(snap()); const was = game.moves; twist(r, k);
   const kk = n > S / 2 ? n - S : n, p0 = game.path && game.path[0], home = game.ph.net.every(v => !v);
   game.path = home ? game.ph.path : p0 && p0[0] === r && ((p0[1] - kk) % S === 0) ? game.path.slice(1) : null;
@@ -176,9 +189,27 @@ async function commit(r, k, from) {
   game.rings.forEach(g => g.rotation.y = 0);
   game.c = c; hud(); await play(log, my);
 }
+const quiet = log => !log.some(p => p.pops.length || p.thaws.length);
+// Im Boss-Turm zählt jeder Ringwechsel, weil der Boss-Ring mitzieht. Wer denselben
+// Ring nochmals bewegt, bessert nur den letzten Zug nach; ganz zurück hebt ihn auf.
+async function bossTurn(r, n, L) {
+  const S = game.S, my = run, again = L && L.r === r, log = []; let c;
+  const net = again ? (L.n + n) % S : n;
+  if (again && !net) { spin(game.id, S, r, n); game.rings[r].rotation.y = 0; busy = false; if (!save.seen.frei) { save.seen.frei = 1; keep(); toast('Zurückgedreht: Das zählt nicht als Zug.', 3500); } return undo(); }
+  if (again) { c = turn(game.c, game.lv, r, n, log); game.path = null; }
+  else {
+    game.hist.push(snap()); game.moves++; const p0 = game.path && game.path[0];
+    game.path = p0 && p0[0] === r && (p0[1] - n) % S === 0 ? game.path.slice(1) : null; c = act(game.c, game.lv, [r, n], log);
+  }
+  phase(); spin(game.id, S, r, n); game.rings[r].rotation.y = 0; game.c = c; game.last = quiet(log) ? { r, n: net } : null; hud(); await play(log, my);
+}
 async function play(log, my) {
   const S = game.S; let chain = 0; reveal();
   for (const ph of log) {
+    if (ph.auto) { // Boss-Ring zieht weiter
+      snd.boss(); await tw(430, k => ph.auto.forEach(([r, d]) => turnView(r, d * TAU / S * k)), back); if (my !== run) return;
+      for (const [r, d] of ph.auto) { spin(game.id, S, r, d); game.rings[r].rotation.y = 0; } reveal(); continue;
+    }
     const jobs = [];
     for (const [a, b] of ph.falls) {
       const m = game.id[a]; game.id[a] = null; game.id[b] = m; const p = m.position.clone(), q = cellPos(b), n = Math.floor(a / S) - Math.floor(b / S);
@@ -201,7 +232,8 @@ async function play(log, my) {
     for (const i of ph.wilds) { const m = game.id[i]; if (m) { show(m); toast('Der Regenbogen wandert weiter.'); } }
   }
   if (chain > 1) toast(chain > 2 ? `Kette aus ${chain}! Herrlich.` : 'Doppelt abgeräumt!');
-  busy = false; if (solved(game.c)) return win(my);
+  busy = false; if (solved(game.c)) return win(my); hud();
+  if (game.lv.goal && blocked(game.c, game.R, S)) toast(game.lv.goal.last ? `${NAMES[game.lv.goal.f]} rollt erst ganz zum Schluss.` : `Erst muss ${NAMES[game.lv.goal.f]} weg, dann rollt der Rest.`, 3000);
 }
 function show(m) { m.userData.hidden = false; kit.look(m, save.sym); tw(300, k => m.scale.setScalar(1 + .3 * Math.sin(k * Math.PI)), eo); }
 function reveal() {
@@ -212,7 +244,7 @@ function undo(steps = 1) {
   if (pend) return stopPreview(); // noch nicht gewertete Drehung verwerfen
   if (busy || !game || !game.hist.length) return; endMagnet(); stopPreview();
   let h; while (steps-- && game.hist.length) { h = game.hist.pop(); game.moves = h.moves; game.ph = h.ph; }
-  const was = new Set(game.out); game.c = h.c; game.id = h.id; game.out = h.out; game.path = h.path; busy = true; const my = run;
+  const was = new Set(game.out); game.c = h.c; game.id = h.id; game.out = h.out; game.path = h.path; game.last = null; busy = true; const my = run;
   const j = h.id.map((m, i) => {
     if (!m) return; const p = m.position.clone(), q = cellPos(i), s = m.scale.x, fly = was.has(m);
     if (m.userData.f !== h.col[i]) { m.userData.f = h.col[i]; kit.look(m, save.sym); }
@@ -241,7 +273,7 @@ function hint() {
   busy = true; const my = run; toast('Ich schaue …', 900);
   setTimeout(() => {
     if (my !== run) return; busy = false; let path = game.path;
-    if (!path || !path.length) path = solve(game.c, game.lv, 100, 24, false) || solve(game.c, game.lv, 70, 40) || solve(game.c, game.lv, 260, 40);
+    if (!path || !path.length) { const l = game.last ? game.last.r : -1; path = solve(game.c, game.lv, 100, 24, false, l) || solve(game.c, game.lv, 70, 40, true, l) || solve(game.c, game.lv, 260, 40, true, l); }
     if (!path) return toast('Hier fällt mir nichts ein. Geh einen Zug zurück und frag noch mal.', 4000);
     game.path = path; save.tip--; keep(); hud(); const [r, k, to] = path[0];
     if (r === -2) { const q = below(game.c, game.S, k), m = game.id[k]; preview = { m, a: m.position.clone(), b: cellPos(q), t: 0 }; mark([q]); return toast('Tippe diese Murmel an, dann rollt sie nach unten.', 6000); }
@@ -276,7 +308,7 @@ async function rollDown(i) { // Murmel mit Lücke darunter antippen
   game.c = game.c.slice(); game.c[to] = game.c[i]; game.c[i] = 0; game.id[to] = m; game.id[i] = null; if (m.userData.hidden) show(m); hud();
   const n = Math.floor(i / S) - Math.floor(to / S), p = m.position.clone(), q = cellPos(to);
   await tw(130 + 110 * n, k => { const x = m.position.x, z = m.position.z; m.position.lerpVectors(p, q, k); m.position.y += Math.abs(Math.sin(k * Math.PI * n)) * .16; roll(m, m.position.x - x, m.position.z - z); }, t => t * t);
-  if (my !== run) return; snd.clack(); const log = []; settle(game.c, game.R, S, log); await play(log, my);
+  if (my !== run) return; snd.clack(); const log = []; settle(game.c, game.R, S, log, game.lv.goal); auto(game.c, game.lv, log); game.last = null; await play(log, my);
 }
 function endMagnet() {
   $('bMag').classList.remove('on'); $('bLift').classList.remove('on'); if (!magnet) return; const { m, i } = magnet; magnet = null; mark(null); glow(-1); $('toast').classList.remove('show');
@@ -301,7 +333,7 @@ async function magnetTap(cell, slot) {
   game.c = game.c.slice(); game.c[to] = game.c[i] & 15; game.c[i] = 0; game.id[to] = m; game.id[i] = null;
   if (m.userData.ice) { m.remove(m.userData.ice); m.userData.ice = null; } hud();
   const p = m.position.clone(), q = cellPos(to); await tw(420, k => { m.position.lerpVectors(p, q, k); m.position.y += Math.sin(k * Math.PI) * 1.2; });
-  if (my !== run) return; snd.clack(); const log = []; settle(game.c, R, S, log); await play(log, my);
+  if (my !== run) return; snd.clack(); const log = []; settle(game.c, R, S, log, game.lv.goal); if (lift) auto(game.c, game.lv, log); game.last = null; await play(log, my);
 }
 function ray() {
   if (busy) return; const h = game.id.filter(m => m && m.userData.hidden); if (!h.length) return toast('Hier ist nichts verdeckt.');
@@ -336,13 +368,15 @@ function stepGalton(ms) {
 }
 const STAR = '<svg viewBox="0 0 24 24" class="CLS"><path d="m12 3 2.800 5.800 6.200.9-4.500 4.400 1.100 6.200L12 17.400l-5.600 2.900 1.100-6.200L3 9.700l6.200-.9Z"/></svg>'.replace(/(\.\d)00/g, '$1');
 function finish(G) {
-  const pts = G.sum * G.st, n = game.n, old = save.pts, got = []; save.stars[n] = Math.max(save.stars[n] || 0, G.st); save.best = Math.max(save.best, n);
+  const pts = G.sum * G.st, n = game.n, old = save.pts, got = [], boss = game.lv.boss, first = boss && !save.stars[n]; if (first) { save.mag++; got.push('Magnet als Boss-Beute'); }
+  save.stars[n] = Math.max(save.stars[n] || 0, G.st); save.best = Math.max(save.best, n);
   save.pts += pts; while (save.pts >= JOKER) { save.pts -= JOKER; const p = PRIZE[save.won++ % 4]; save[p[0]]++; got.push(p[1]); }
   save.lvl = n + 1; keep(); const o = game.moves - game.lv.sol.length;
-  const word = o < 0 ? 'Besser als der Computer!' : o === 0 ? 'So gut wie der Computer!' : G.st === 3 ? 'Stark gelöst!' : 'Turm geräumt!';
+  const won = got.length > (first ? 1 : 0);
+  const word = boss ? `${bossName(n)} ${bossName(n) === 'Die Zwillinge' ? 'sind' : 'ist'} besiegt!` : o < 0 ? 'Besser als der Computer!' : o === 0 ? 'So gut wie der Computer!' : G.st === 3 ? 'Stark gelöst!' : 'Turm geräumt!';
   card(`<h2>${word}</h2><div class="stars" aria-label="${G.st} von 3 Sternen">${[1, 2, 3].map(i => STAR.replace('CLS', i <= G.st ? 'on' : '')).join('')}</div>
    <p>Level ${n} mit ${game.moves} Zügen, der Computer braucht ${game.lv.sol.length}. Das Galtonbrett bringt ${pts} Punkte.</p>
-   ${got.length ? `<p><b>Neuer Joker: ${got.join(', ')}</b></p>` : ''}<div class="bar"><b id="fill" style="width:${got.length ? 0 : old / JOKER * 100}%"></b></div><p>Noch ${JOKER - save.pts} Punkte bis zum nächsten Joker</p>
+   ${got.length ? `<p><b>Neuer Joker: ${got.join(', ')}</b></p>` : ''}<div class="bar"><b id="fill" style="width:${won ? 0 : old / JOKER * 100}%"></b></div><p>Noch ${JOKER - save.pts} Punkte bis zum nächsten Joker</p>
    <div class="row"><button class="alt" data-a="again">Nochmal</button><button class="go" data-a="next">Weiter</button></div>`, true);
   setTimeout(() => { const f = $('fill'); if (f) f.style.width = save.pts / JOKER * 100 + '%'; }, 250); if (got.length) snd.fanfare();
 }
@@ -353,6 +387,9 @@ function toast(s, ms = 2600) { const t = $('toast'); t.textContent = s; t.classL
 function hud() {
   $('lvl').textContent = 'Level ' + game.n; $('mv').textContent = game.moves; const st = starsFor(); $('goal').textContent = st > 1 ? '★'.repeat(st) + ' bis ' + limits()[3 - st] : '★';
   for (const [b, k] of [['bHint', 'tip'], ['bMag', 'mag'], ['bRay', 'ray']]) $(b).firstElementChild.textContent = save[k];
+  const g = game.lv.goal, open = g && (g.last ? game.c.some(v => v && (v & 15) !== g.f && (v & 15) !== WILD) : game.c.some(v => (v & 15) === g.f)); $('aim').hidden = !open;
+  if (open) { $('aim').firstElementChild.style.background = COLORS[g.f]; $('aim').lastElementChild.textContent = `${NAMES[g.f]} ${g.last ? 'zuletzt' : 'zuerst'}`; }
+  $('lvl').textContent = (game.lv.boss ? 'Boss ' : 'Level ') + game.n;
   $('bRay').hidden = !game.lv.hide.length; $('bUndo').disabled = !game.hist.length;
 }
 let sticky = false, focusBack = null;
@@ -360,12 +397,12 @@ function card(html, hold = false) { sticky = hold; if ($('veil').hidden) focusBa
 function shut() { $('veil').hidden = true; focusBack?.focus?.(); }
 function levels() {
   const open = Math.max(save.best + 3, save.lvl), N = Math.max(LEVELS.length, open);
-  card(`<h2>Level</h2><div id="grid">${Array.from({ length: N }, (_, i) => `<button data-a="lvl" data-n="${i + 1}" class="${i + 1 === game.n ? 'cur' : ''}" ${i + 1 > open ? 'disabled' : ''} aria-label="Level ${i + 1}, ${save.stars[i + 1] || 0} Sterne">${i + 1}<small>${'★'.repeat(save.stars[i + 1] || 0)}</small></button>`).join('')}</div><div class="row"><button class="go" data-a="close">Zurück zum Spiel</button></div>`);
+  card(`<h2>Level</h2><div id="grid">${Array.from({ length: N }, (_, i) => `<button data-a="lvl" data-n="${i + 1}" class="${i + 1 === game.n ? 'cur' : ''}${level(i + 1).boss ? ' boss' : ''}" ${i + 1 > open ? 'disabled' : ''} aria-label="Level ${i + 1}, ${save.stars[i + 1] || 0} Sterne">${i + 1}<small>${'★'.repeat(save.stars[i + 1] || 0)}</small></button>`).join('')}</div><div class="row"><button class="go" data-a="close">Zurück zum Spiel</button></div>`);
   $('grid').querySelector('.cur')?.scrollIntoView({ block: 'center' });
 }
 function settings() {
   const o = (k, t) => `<button class="opt" data-a="opt" data-k="${k}" aria-pressed="${save[k]}"><span>${t}</span><span>${save[k] ? 'An' : 'Aus'}</span></button>`;
-  card(`<h2>Marble Attaq</h2><p>Drei gleiche Farben in einer Linie von innen nach außen rollen ab. Eine Murmel mit Lücke darunter rollt beim Antippen hinab (1 Zug). Aus dem äußeren Ring hebst du Murmeln auf eine andere Linie (2 Züge). Der Magnet hebt jede Murmel und zählt nicht als Zug. Falscher Ring erwischt? Schieb den Finger vor dem Drehen nach innen oder außen. Zurückdrehen kostet nichts. Am Laptop gehen auch die Pfeiltasten, Z für Zurück, H für Heben und T für Tipp.</p>${o('bar', 'Dreh-Knöpfe unter dem Turm')}${o('lens', 'Lupe über dem Finger')}${o('snd', 'Töne')}${o('sym', 'Symbole auf den Murmeln')}<div class="row"><button class="go" data-a="close">Fertig</button></div>`);
+  card(`<h2>Marble Attaq</h2><p>Drei gleiche Farben in einer Linie von innen nach außen rollen ab. Eine Murmel mit Lücke darunter rollt beim Antippen hinab (1 Zug). Aus dem äußeren Ring hebst du Murmeln auf eine andere Linie (2 Züge). Der Magnet hebt jede Murmel und zählt nicht als Zug. Falscher Ring erwischt? Schieb den Finger vor dem Drehen nach innen oder außen. Zurückdrehen kostet nichts. Alle zehn Level wartet ein Boss mit einem Ring, der sich selbst dreht. Am Laptop gehen auch die Pfeiltasten, Z für Zurück, H für Heben und T für Tipp.</p>${o('bar', 'Dreh-Knöpfe unter dem Turm')}${o('lens', 'Lupe über dem Finger')}${o('snd', 'Töne')}${o('sym', 'Symbole auf den Murmeln')}<div class="row"><button class="go" data-a="close">Fertig</button></div>`);
 }
 $('veil').addEventListener('click', e => {
   if (e.target === $('veil') && !sticky) return shut(); const b = e.target.closest('[data-a]'); if (!b) return; snd.wake(); snd.tick(); const a = b.dataset.a;
@@ -380,16 +417,18 @@ $('bNew').onclick = () => { if (!game.over) start(game.n); };
 function layout() { document.body.classList.toggle('knobs', save.bar); $('bar').hidden = !save.bar; camera(); glow(-1); }
 let barKey = '';
 function bar() { // Ring 1 ist der innerste
-  const k = game.R + '-' + kr; if (k === barKey) return; barKey = k;
-  $('rings').innerHTML = Array.from({ length: game.R }, (_, i) => `<button data-r="${game.R - 1 - i}" aria-label="Ring ${i + 1} von innen" aria-pressed="${game.R - 1 - i === kr}">${i + 1}</button>`).join('');
+  const k = game.n + '-' + kr; if (k === barKey) return; barKey = k;
+  $('rings').innerHTML = Array.from({ length: game.R }, (_, i) => `<button data-r="${game.R - 1 - i}" aria-label="Ring ${i + 1} von innen" aria-pressed="${game.R - 1 - i === kr}" ${game.lv.rings[game.R - 1 - i].auto ? 'disabled' : ''}>${i + 1}</button>`).join('');
 }
 // Knöpfe und Pfeiltasten drehen erst nur vor. Gewertet wird nach kurzer Ruhe,
 // damit der Ring wie beim Ziehen über andere Farben hinweglaufen kann.
 function turnBy(k) {
   snd.wake(); if (busy || !game || game.over || galton) return; if (magnet) endMagnet(); if (preview) stopPreview();
+  if (game.lv.rings[kr].auto) return stubborn();
   if (pend && pend.r !== kr) return flush();
   pend ??= { r: kr, k: 0, a: 0, t: 0 }; pend.k += k; pend.t = 0; if (game.lv.rings[kr] === 1) pend.k = Math.max(-1, Math.min(1, pend.k)); snd.tick();
 }
+const stubborn = () => { snd.nope(); toast('Dieser Ring lässt sich nicht greifen. Er dreht sich selbst.', 2600); };
 function flush() { if (!pend) return; const p = pend; pend = null; commit(p.r, p.k, p.a); }
 function stepPend(ms) {
   const p = pend, z = p.k * TAU / game.S; p.a += (z - p.a) * Math.min(1, ms / 70); p.t += ms; turnView(p.r, p.a); if (p.t > 550) flush();
@@ -435,6 +474,7 @@ cv.addEventListener('pointermove', e => {
     const c = at((drag.r + 1) * STEP + .15), quer = Math.abs(w) * rad(drag.r), laengs = c ? Math.abs(Math.hypot(c.x, c.z) - rad(drag.r)) : 0;
     if (q.r !== drag.r && laengs > quer) { Object.assign(drag, { r: q.r, a: q.a, x: e.clientX, y: e.clientY, moved: true }); glow(q.r, .42); snd.tick(); try { navigator.vibrate?.(5); } catch { } return; }
     if (quer < laengs * 1.2) return;
+    if (game.lv.rings[drag.r].auto) { drag = null; setLens(null); glow(-1); return stubborn(); }
     drag.lock = true; aim(e); const z = at((drag.r + 1) * STEP + .15); if (z) drag.a = Math.atan2(z.x, z.z); return;
   }
   aim(e); const p = at((drag.r + 1) * STEP + .15); if (!p) return; const a = Math.atan2(p.x, p.z); let d = a - drag.a; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; drag.a = a; drag.off += d;

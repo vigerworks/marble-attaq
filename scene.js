@@ -41,6 +41,7 @@ export function makeKit(renderer) {
     birch: std({ map: birch }), cherry: std({ map: cherry }), walnut: std({ map: walnut, roughness: .5 }),
     rust: std({ color: '#8b4a2b', roughness: .85, metalness: .35, map: birch }),
     brass: std({ color: '#d9a441', roughness: .3, metalness: .6 }),
+    boss: new T.MeshPhysicalMaterial({ color: '#17131f', roughness: .3, clearcoat: 1, clearcoatRoughness: .15 }), gold: new T.MeshBasicMaterial({ color: '#ffc23d' }),
     dark: std({ color: '#3a1f12', roughness: .8 }), steel: std({ color: '#cfd3d6', roughness: .25, metalness: .9 }),
     ice: new T.MeshPhysicalMaterial({ color: '#cdefff', roughness: .12, transparent: true, opacity: .55, flatShading: true, clearcoat: 1 })
   };
@@ -93,14 +94,18 @@ export function makeKit(renderer) {
 
   function ring(r, R, S, type) {
     const g = new T.Group(), c = RIN + (R - 1 - r) * WIDE, a = c - WIDE / 2 + .02, b = c + WIDE / 2 - .02, h = STEP;
-    const inner = r === R - 1 ? .02 : a - .12, gear = type && type.g !== undefined;
-    const body = new T.Mesh(flat(lathe([[inner, -h], [inner, 0], [c - .4, 0], [c - .33, -.045], [c, -.1], [c + .33, -.045], [c + .4, 0], [b - .05, 0], [b, -.05], [b, -h]]), 5, r * .37), type === 1 ? mat.rust : gear ? mat.brass : r % 2 ? mat.cherry : mat.birch);
+    const inner = r === R - 1 ? .02 : a - .12, gear = type && type.g !== undefined, auto = type && type.auto;
+    const body = new T.Mesh(flat(lathe([[inner, -h], [inner, 0], [c - .4, 0], [c - .33, -.045], [c, -.1], [c + .33, -.045], [c + .4, 0], [b - .05, 0], [b, -.05], [b, -h]]), 5, r * .37), auto ? mat.boss : type === 1 ? mat.rust : gear ? mat.brass : r % 2 ? mat.cherry : mat.birch);
     body.castShadow = body.receiveShadow = true; g.add(body);
     const cup = new T.CircleGeometry(.24, 24), sep = new T.BoxGeometry(.045, .03, WIDE * .8);
     for (let s = 0; s < S; s++) {
       const w = s / S * Math.PI * 2, m = new T.Mesh(cup, mat.dark); m.rotation.x = -Math.PI / 2; m.position.set(Math.sin(w) * c, -.048, Math.cos(w) * c); m.receiveShadow = true; g.add(m);
-      const v = w + Math.PI / S, l = new T.Mesh(sep, gear || type === 1 ? mat.dark : r % 2 ? mat.birch : mat.cherry); l.position.set(Math.sin(v) * c, -.005, Math.cos(v) * c); l.rotation.y = v; g.add(l);
+      if (auto) continue; const v = w + Math.PI / S, l = new T.Mesh(sep, gear || type === 1 ? mat.dark : r % 2 ? mat.birch : mat.cherry); l.position.set(Math.sin(v) * c, -.005, Math.cos(v) * c); l.rotation.y = v; g.add(l);
       if (type === 1) for (const o of [-.22, .22]) { const n = new T.Mesh(new T.SphereGeometry(.09, 10, 8), mat.steel); n.position.set(Math.sin(v + o / c) * c, 0, Math.cos(v + o / c) * c); n.scale.y = .6; g.add(n); }
+    }
+    if (auto) for (let s = 0; s < S; s++) for (let j = 0; j < Math.abs(type.auto); j++) { // Pfeile in Laufrichtung
+      const v = (s + .5) / S * Math.PI * 2 + (Math.abs(type.auto) > 1 ? (j - .5) * .34 / c : 0), t = new T.Mesh(new T.CircleGeometry(Math.min(.24, c * .16), 3), mat.gold);
+      t.rotation.order = 'YXZ'; t.rotation.set(-Math.PI / 2, v, type.auto > 0 ? 0 : Math.PI); t.position.set(Math.sin(v) * c, .008, Math.cos(v) * c); g.add(t);
     }
     if (gear) {
       const n = Math.round(b * 12), t = new T.InstancedMesh(new T.BoxGeometry(.13, h * .8, .15), mat.brass, n), o = new T.Object3D();

@@ -1,6 +1,7 @@
 // Spielregeln und Löser für Marble Attaq.
 // Zustand: Array mit R*S Zellen, Index ring*S+feld. Ring 0 = unten/außen.
 // Zelle: 0 leer, 1..8 Farbe, 9 Regenbogen, +16 = eingefroren.
+// rings[r]: 0 frei, 1 rostig, {g, d} Zahnrad, {auto} Boss-Ring.
 // Zug: [ring, felder] = drehen, [-1, von, nach] = Murmel aus Ring 0 der Linie
 // "von" anheben und oben auf Linie "nach" setzen, [-2, zelle] = Murmel hinab-
 // rollen lassen. Drehen allein lässt nichts fallen.
@@ -10,7 +11,15 @@ export const col = v => v & 15;
 const match = (a, b) => a && b && ((a & 15) === (b & 15) || (a & 15) === WILD || (b & 15) === WILD);
 
 // Drei gleiche übereinander? Liefert die drei Zellen oder null.
-function triple(c, R, S, s) {
+// goal {f, last}: Farbe f rollt erst zuletzt (last) oder muss zuerst weg.
+// Gesperrte Dreier bleiben einfach liegen, bis sie an der Reihe sind.
+function gate(c, goal) {
+  if (!goal) return null;
+  let mine = false, rest = false;
+  for (const v of c) { const f = v & 15; if (f === goal.f) mine = true; else if (f && f !== WILD) rest = true; }
+  return goal.last ? (rest ? f => f !== goal.f : null) : (mine ? f => f === goal.f : null);
+}
+function triple(c, R, S, s, may) {
   for (let r = 0; r + 2 < R; r++) {
     let f = 0, ok = true;
     for (let i = 0; i < 3; i++) {
@@ -20,14 +29,16 @@ function triple(c, R, S, s) {
       if (f && f !== v) { ok = false; break; }
       f = v;
     }
-    if (ok) return [r * S + s, (r + 1) * S + s, (r + 2) * S + s];
+    if (ok && (!may || may(f))) return [r * S + s, (r + 1) * S + s, (r + 2) * S + s];
   }
   return null;
 }
 
 // Dreier abräumen, Linie nachrollen lassen, auftauen, bis Ruhe ist.
 // log sammelt Phasen: {falls:[[von,nach]], thaws:[zelle], pops:[[z,z,z]], wilds:[zelle]}
-export function settle(c, R, S, log) {
+export const blocked = (c, R, S) => { for (let s = 0; s < S; s++) if (triple(c, R, S, s)) return true; return false; };
+
+export function settle(c, R, S, log, goal) {
   let roll = []; // Linien, in denen gerade abgeräumt wurde: nur dort rollt es nach
   for (;;) {
     const falls = log ? [] : null;
@@ -50,8 +61,9 @@ export function settle(c, R, S, log) {
       if (c[i] & ICE && ((i >= S && match(c[i], c[i - S])) || (i + S < c.length && match(c[i], c[i + S])))) thaws.push(i);
     }
     for (const i of thaws) c[i] &= 15;
+    const may = gate(c, goal);
     for (let s = 0; s < S; s++) {
-      const t = triple(c, R, S, s);
+      const t = triple(c, R, S, s, may);
       if (!t) continue;
       let f = 0, w = 0;
       for (const i of t) { if (c[i] === WILD) w++; else f = c[i]; c[i] = 0; }
@@ -77,7 +89,7 @@ export function turn(cells, lv, r, k, log) {
   spin(c, S, r, k);
   const t = rings[r];
   if (t && t.g !== undefined) spin(c, S, t.g, k * t.d);
-  return settle(c, R, S, log);
+  return settle(c, R, S, log, lv.goal);
 }
 
 // oberster freier Platz einer Linie (ohne Zelle skip), -1 wenn voll
@@ -90,15 +102,22 @@ export function landing(c, R, S, t, skip = -1) {
 export function lift(cells, lv, from, t, log) {
   const c = cells.slice(), to = landing(c, lv.R, lv.S, t, from), v = c[from];
   c[from] = 0; c[to] = v & 15;
-  return settle(c, lv.R, lv.S, log);
+  return settle(c, lv.R, lv.S, log, lv.goal);
 }
-export const act = (c, lv, m, log) => m[0] === -2 ? nudge(c, lv, m[1], log) : m[0] < 0 ? lift(c, lv, m[1], m[2], log) : turn(c, lv, m[0], m[1], log);
+// Boss-Ringe {auto: felder} drehen sich nach jedem Zug selbst weiter
+export function auto(c, lv, log) {
+  if (!lv.boss || solved(c)) return c;
+  const a = []; lv.rings.forEach((t, r) => { if (t && t.auto) { spin(c, lv.S, r, t.auto); a.push([r, t.auto]); } });
+  if (log) log.push({ falls: [], thaws: [], pops: [], wilds: [], auto: a });
+  return settle(c, lv.R, lv.S, log, lv.goal);
+}
+export const act = (c, lv, m, log) => auto(m[0] === -2 ? nudge(c, lv, m[1], log) : m[0] < 0 ? lift(c, lv, m[1], m[2], log) : turn(c, lv, m[0], m[1], log), lv, log);
 
 // Murmel mit Lücke darunter die Linie hinabrollen lassen
 export function below(c, S, i) { let to = i; while (to >= S && !c[to - S]) to -= S; return to; }
 export function nudge(cells, lv, i, log) {
   const c = cells.slice(), to = below(c, lv.S, i); c[to] = c[i]; if (to !== i) c[i] = 0;
-  return settle(c, lv.R, lv.S, log);
+  return settle(c, lv.R, lv.S, log, lv.goal);
 }
 
 function lifts(c, lv) {
@@ -114,7 +133,7 @@ export function moves(lv) {
   const m = [], half = lv.S / 2;
   for (let r = 0; r < lv.R; r++) {
     const t = lv.rings[r];
-    if (t && t.g !== undefined && t.g < r) continue;
+    if (t && (t.auto || t.g < r)) continue;
     if (t === 1) { m.push([r, 1], [r, -1]); continue; }
     for (let k = 1; k < lv.S; k++) m.push([r, k > half ? k - lv.S : k]);
   }
@@ -149,17 +168,22 @@ function key(c, R, S) {
   return t;
 }
 
+// nichts abgeräumt und nichts aufgetaut?
+const still = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += (a[i] ? 1 : 0) + (a[i] & ICE) - (b[i] ? 1 : 0) - (b[i] & ICE); return n === 0; };
+
 // Strahlensuche; bei kleiner Tiefe vollständig. Liefert Zugliste oder null.
-export function solve(cells, lv, width = 500, maxDepth = 40, tap = true) {
+export function solve(cells, lv, width = 500, maxDepth = 40, tap = true, last = -1) {
   const { R, S } = lv;
   if (solved(cells)) return [];
   const ms = moves(lv), seen = new Set([key(cells, R, S)]);
-  let layer = [{ c: cells, p: null, m: null }];
+  let layer = [{ c: cells, p: null, m: null, q: last }];
   for (let d = 0; d < maxDepth; d++) {
     const next = [];
     for (const n of layer) for (const m of tap ? ms.concat(lifts(n.c, lv)) : ms) {
+      if (lv.boss && m[0] >= 0 && m[0] === n.q) continue; // wäre nur ein Nachbessern des letzten Zugs
       const c = act(n.c, lv, m);
-      const node = { c, p: n, m };
+      const node = { c, p: n, m, q: -1 };
+      if (lv.boss && m[0] >= 0 && still(n.c, c)) node.q = m[0];
       if (solved(c)) { const path = []; for (let x = node; x.m; x = x.p) path.unshift(x.m); return path; }
       const k = key(c, R, S);
       if (seen.has(k)) continue;

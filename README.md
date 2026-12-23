@@ -6,6 +6,8 @@ Gezählt wird nur, wie weit ein Ring seit dem letzten Abräumen am Ende verdreht
 
 In den Einstellungen lassen sich Dreh-Knöpfe unter dem Turm und eine Lupe über dem Finger zuschalten.
 
+Manche Türme verlangen eine Farbe zuerst oder zuletzt. Jedes zehnte Level ist ein Boss: Seine schwarzen Ringe drehen sich nach jedem Zug selbst weiter.
+
 ## Starten
 
 Kein Build nötig. Ein einfacher Webserver genügt, weil der Browser Module nicht direkt aus Dateien lädt:
@@ -31,7 +33,7 @@ Das Spiel ist eine installierbare Web-App. In GitHub unter Settings → Pages de
 | `three.module.min.js` | three.js r186 (MIT), auf die genutzten Teile gekürzt |
 | `manifest.webmanifest`, `sw.js`, `icons/` | App-Beschreibung, Offline-Speicher, Symbole |
 | `fonts/` | Lilita One und Nunito (Open Font License) |
-| `tools/gen.mjs` | Levelgenerator: `npm run levels`, dauert rund 3 Minuten |
+| `tools/gen.mjs` | Levelgenerator: `npm run levels`, dauert rund 6 Minuten; mit Nummern (`node tools/gen.mjs 10 20`) nur einzelne Level |
 | `tools/pruefen.mjs` | Spielt planlos an und prüft, dass jedes Level lösbar bleibt |
 | `tools/brett.mjs` | Prüft Verteilung und Kollisionen am Galtonbrett |
 
